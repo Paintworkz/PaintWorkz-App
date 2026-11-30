@@ -16255,6 +16255,13 @@ const firebaseConfig = {
         if (/^(2s|short|2 short|short edges|widths)$/.test(s)) return [false, false, true, true];
         if (s === '1') return [true, false, false, false];
         if (s === '3') return [true, true, true, false];
+        // cut-list style: "2L 1S", "1L", "2L2S", "2 long 1 short", or edge names "L1 L2 W1"
+        if (/^([lws][12][\s,+&]*)+$/.test(s)) {
+            const tk = s.match(/[lws][12]/g), nl = Math.min(2, tk.filter(t => t[0] === 'l').length), ns = Math.min(2, tk.filter(t => t[0] !== 'l').length);
+            return [nl > 0, nl > 1, ns > 0, ns > 1];
+        }
+        const lm = s.match(/(\d)\s*(long|l)(?![a-z])/), sm = s.match(/(\d)\s*(short|wide|s|w)(?![a-z])/);
+        if (lm || sm) { const nl = Math.min(2, lm ? +lm[1] : 0), ns = Math.min(2, sm ? +sm[1] : 0); return [nl > 0, nl > 1, ns > 0, ns > 1]; }
         return undefined;
     }
     function pwCsvType(v) {
@@ -16331,7 +16338,7 @@ const firebaseConfig = {
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
                     ${PW_CSV_FIELDS.map(f => `<label style="margin:0; font-size:11px;">${pwCsvEsc(f.label)}<select data-k="${f.k}" class="pwCsvMap" style="width:100%; height:34px; font-size:12px;">${opts(C.map[f.k] != null ? C.map[f.k] : -1)}</select></label>`).join('')}
                 </div>
-                <div style="font-size:10px; color:#888; margin-top:6px;">Anything not in the file uses what's set on the measure sheet now (colour, finish, profile, sides, thickness). Edges: 0–4, "all", "long" or "short".</div>
+                <div style="font-size:10px; color:#888; margin-top:6px;">Anything not in the file uses what's set on the measure sheet now (colour, finish, profile, sides, thickness). Edges: 0–4, "all", "long", "short" or like "2L 1S".</div>
             </details>
             <div style="font-size:13px; font-weight:900; margin:6px 0;">${good.length} part${good.length === 1 ? '' : 's'} ready${skip ? ` · <span style="color:#ff3b30;">${skip} row${skip === 1 ? '' : 's'} skipped</span>` : ''}</div>
             <div style="max-height:42vh; overflow:auto; border:1px solid rgba(128,128,128,.35); border-radius:8px;">
