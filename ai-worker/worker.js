@@ -1,0 +1,207 @@
+// PaintWorkz Pro — AI Worker (cut list scanning)
+// Copyright (c) 2026 Colin Bedford. All rights reserved.
+// ---------------------------------------------------------------
+// One job: read a photo or PDF of a cut list / board order and send back the parts.
+// The Claude API key never leaves this Worker, and the instructions to the AI live here too,
+// so the key can't be used as a general chatbot.
+//
+//   GET  /v1/health      → is it set up? (no login)
+//   POST /v1/scan-parts  → { shopUid, file: { mediaType, data(base64) }, units?, profiles? }
+//                          → { ok, units, client, job, parts:[…], notes:[…], scansLeft }
+//
+// Who can scan (checked here, not in the app):
+//   - the owner login (OWNER_EMAIL)
+//   - early testers: their login or shop id in EARLY_UIDS (EARLY_DAILY_LIMIT scans a day)
+//   - shops on a plan listed in SCAN_PLANS (default "pro"), SCAN_DAILY_LIMIT scans a day
+//
+// Cloudflare dashboard → paintworkz-ai → Settings → Variables and secrets:
+//   Secret  ANTHROPIC_API_KEY   the "PaintWorkz" key from console.anthropic.com
+//   Vars    FIREBASE_PROJECT_ID paintworkz-42bc0
+//           ALLOWED_ORIGINS     https://app.paintworkzpro.com.au
+//           OWNER_EMAIL         ckbedford@outlook.com
+//           EARLY_UIDS          comma list of Firebase uids (early testers)
+//           SCAN_PLANS          pro            (e.g. "solo,pro" to open it to Solo)
+//           SCAN_DAILY_LIMIT    20
+//           EARLY_DAILY_LIMIT   5
+//           MODEL               claude-sonnet-5-5 (optional)
+// KV binding (optional but recommended so limits hold across Cloudflare's servers): KV
+
+const VERSION = '1.0.0';
+const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
+const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const cors = corsFor(req, env);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    try {
+      if (req.method === 'GET' && url.pathname === '/v1/health')
+        return json({ ok: true, version: VERSION, ai: !!env.ANTHROPIC_API_KEY, kv: !!env.KV, project: env.FIREBASE_PROJECT_ID || 'NOT SET' }, 200, cors);
+      if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+      if (!cors['Access-Control-Allow-Origin']) throw httpError(403, 'Origin not allowed');
+      if (url.pathname === '/v1/scan-parts') return await handleScan(req, env, cors);
+      throw httpError(404, 'Not found');
+    } catch (e) {
+      const status = e.status || 500;
+      return json({ ok: false, error: status >= 500 && !e.expose ? 'Something went wrong on the server' : e.message, code: e.code || '' }, status, cors);
+    }
+  },
+};
+
+async function handleScan(req, env, cors) {
+  if (!env.ANTHROPIC_API_KEY) throw httpError(503, 'Scanning isn\'t switched on yet', 'not_configured');
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/, '');
+  if (!token) throw httpError(401, 'Please sign in again', 'auth');
+  const claims = await verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
+  const body = await readJson(req, 12_000_000);
+  const shopUid = typeof body.shopUid === 'string' && /^[A-Za-z0-9_-]{6,128}$/.test(body.shopUid) ? body.shopUid : claims.sub;
+  const f = body.file || {};
+  if (!MEDIA.includes(f.mediaType) || typeof f.data !== 'string' || !f.data || f.data.length > 11_000_000) throw httpError(400, 'Send a photo (JPG/PNG) or a PDF under 8 MB', 'bad_file');
+
+  // Who is this, and what are they allowed?
+  const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+  const isOwner = !!claims.email && claims.email.toLowerCase() === String(env.OWNER_EMAIL || '').toLowerCase();
+  const early = list(env.EARLY_UIDS).some(u => u === claims.sub || u === shopUid);
+  let limit = parseInt(env.SCAN_DAILY_LIMIT || '20', 10);
+  if (!isOwner) {
+    // Reading the shop's account with the user's own login: Firestore only allows it for the owner or their staff
+    const shop = await readShop(env, shopUid, token);
+    const plan = effectivePlan(shop);
+    const allowed = list(env.SCAN_PLANS || 'pro').map(x => x.toLowerCase()).includes(plan);
+    if (!allowed && !early) throw httpError(402, 'Scanning cut lists is on the Pro plan', 'plan');
+    if (!allowed && early) limit = parseInt(env.EARLY_DAILY_LIMIT || '5', 10);
+  }
+  const day = new Date().toISOString().slice(0, 10), countKey = `scan:${shopUid}:${day}`;
+  if (!isOwner && (await peek(env, countKey)) >= limit) throw httpError(429, `That's all ${limit} scans for today — it resets tomorrow`, 'limit');
+
+  const units = body.units === 'IMPERIAL' ? 'inches' : 'mm';
+  const profiles = Array.isArray(body.profiles) ? body.profiles.filter(p => typeof p === 'string').slice(0, 80).map(p => p.slice(0, 60)) : [];
+  const system = `You read cut lists, board orders and parts lists for a cabinet painting shop (2 pac painted doors, drawer fronts and panels).
+Return ONLY JSON, no other text:
+{"units":"mm|in","client":"string","job":"string","parts":[{"qty":number,"h":number,"w":number,"desc":"string","profile":"string","colour":"string","finish":"string","edges":"string","thk":number|null,"type":"Door|Drawer|Panel|Custom|"}],"notes":["string"]}
+Rules:
+- One entry per part line. Skip headings, totals, material summaries, prices and anything that isn't a part.
+- h = the first size as written (length/height), w = the second (width). Copy numbers exactly as written; do not convert units or round.
+- units: the units the sizes are in. The shop normally works in ${units}.
+- qty: the quantity for that line (1 if none is shown).
+- desc: the part name as written (e.g. "PANTRY DOOR", "DRAWER FRONT", "END PANEL"); empty if there isn't one.
+- profile / colour / finish / edges / thk: only if written on the list; otherwise empty or null. Edges as written (e.g. "4", "all", "2L 1S").${profiles.length ? `\n- The shop's door profiles are: ${profiles.join('; ')}. If a profile on the list clearly matches one, use that exact name.` : ''}
+- client / job: the customer name and order or job reference if shown, else empty.
+- If you can't read a number, use null — never guess. Put anything unclear in notes (at most 5, short).`;
+  const block = f.mediaType === 'application/pdf'
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data } }
+    : { type: 'image', source: { type: 'base64', media_type: f.mediaType, data: f.data } };
+  const messages = [{ role: 'user', content: [block, { type: 'text', text: 'Read every part from this cut list.' }] }];
+
+  let temp = true, r, data;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const reqBody = { model: env.MODEL || 'claude-sonnet-5-5', max_tokens: 8000, system, messages };
+    if (temp) reqBody.temperature = 0;
+    r = await fetch(ANTHROPIC_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(reqBody) });
+    data = await r.json().catch(() => ({}));
+    if (r.status === 400 && temp && /temperature/i.test(data?.error?.message || '')) { temp = false; continue; }
+    if ((r.status === 429 || r.status === 529 || r.status >= 500) && attempt < 2) { await new Promise(s => setTimeout(s, 900 * (attempt + 1))); continue; }
+    break;
+  }
+  if (!r.ok) {
+    const msg = data?.error?.message || `Claude API error ${r.status}`;
+    if (r.status === 401 || r.status === 403 || /credit|billing/i.test(msg)) throw httpError(502, 'AI key or credit problem: ' + msg, 'ai_billing');
+    if (r.status === 400) throw httpError(400, 'The AI couldn\'t read that file — try a clearer photo or the PDF', 'ai_rejected');
+    throw httpError(502, 'The AI is busy — try again in a moment', 'ai_busy');
+  }
+  const text = (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
+  const out = extractJSON(text);
+  if (!out || !Array.isArray(out.parts)) throw httpError(502, 'The AI\'s answer didn\'t make sense — try again', 'ai_bad');
+  const num = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
+  const str = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+  const parts = out.parts.slice(0, 400).map(p => ({
+    qty: num(p.qty), h: num(p.h), w: num(p.w), desc: str(p.desc, 80), profile: str(p.profile, 60), colour: str(p.colour ?? p.color, 60),
+    finish: str(p.finish, 30), edges: str(p.edges, 20), thk: num(p.thk), type: str(p.type, 12),
+  }));
+  const used = await bump(env, countKey, 86400); // only scans that worked count
+  return json({
+    ok: true, units: out.units === 'in' ? 'in' : 'mm', client: str(out.client, 80), job: str(out.job, 80), parts,
+    notes: (Array.isArray(out.notes) ? out.notes : []).slice(0, 5).map(n => str(n, 160)),
+    scansLeft: isOwner ? null : Math.max(0, limit - used), usage: data.usage ? { in: data.usage.input_tokens, out: data.usage.output_tokens } : null,
+  }, 200, cors);
+}
+
+// plan + any active promo (a promo can only raise the plan, never lower it)
+function effectivePlan(d) {
+  const rank = { free: 0, solo: 1, pro: 2 };
+  let plan = String(d.plan || 'free').toLowerCase();
+  const promo = String(d.promoPlan || '').toLowerCase();
+  if (promo && Number(d.promoExpiresAt) > Date.now() && (rank[promo] || 0) > (rank[plan] || 0)) plan = promo;
+  return plan;
+}
+async function readShop(env, shopUid, token) {
+  const u = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(shopUid)}`;
+  const r = await fetch(u, { headers: { Authorization: 'Bearer ' + token } });
+  if (r.status === 403 || r.status === 404) throw httpError(403, 'That shop account isn\'t yours', 'shop');
+  if (!r.ok) throw httpError(502, 'Couldn\'t check your plan — try again', 'plan_check');
+  const doc = await r.json(); const out = {};
+  for (const [k, v] of Object.entries(doc.fields || {})) out[k] = v.stringValue ?? (v.integerValue != null ? Number(v.integerValue) : v.doubleValue ?? v.booleanValue ?? null);
+  return out;
+}
+function extractJSON(t) {
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  try { return JSON.parse(t.slice(a, b + 1)); } catch { return null; }
+}
+
+// ---------------- login check (Firebase ID token) ----------------
+let JWKS = null, JWKS_AT = 0;
+async function getJwks() {
+  if (JWKS && Date.now() - JWKS_AT < 3600e3) return JWKS;
+  const r = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
+  if (!r.ok) throw new Error('Could not fetch Google signing keys');
+  JWKS = (await r.json()).keys; JWKS_AT = Date.now(); return JWKS;
+}
+async function verifyFirebaseToken(token, projectId) {
+  if (!projectId) throw httpError(503, 'Scanning isn\'t switched on yet', 'not_configured');
+  const parts = token.split('.');
+  if (parts.length !== 3) throw httpError(401, 'Please sign in again', 'auth');
+  const [h, p, sig] = parts;
+  let header, payload;
+  try { header = JSON.parse(b64urlText(h)); payload = JSON.parse(b64urlText(p)); } catch { throw httpError(401, 'Please sign in again', 'auth'); }
+  const now = Math.floor(Date.now() / 1000);
+  if (header.alg !== 'RS256') throw httpError(401, 'Please sign in again', 'auth');
+  if (payload.aud !== projectId || payload.iss !== `https://securetoken.google.com/${projectId}`) throw httpError(401, 'Please sign in again', 'auth');
+  if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128 || payload.exp < now || payload.iat > now + 300) throw httpError(401, 'Session expired — sign in again', 'auth');
+  const jwk = (await getJwks()).find(k => k.kid === header.kid);
+  if (!jwk) { JWKS = null; throw httpError(401, 'Please try again', 'auth'); }
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(sig), new TextEncoder().encode(h + '.' + p));
+  if (!ok) throw httpError(401, 'Please sign in again', 'auth');
+  return payload;
+}
+function b64urlBytes(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+function b64urlText(s) { return new TextDecoder().decode(b64urlBytes(s)); }
+
+// ---------------- helpers ----------------
+const MEM = new Map();
+async function peek(env, key) {
+  if (env.KV) return parseInt(await env.KV.get(key), 10) || 0;
+  const e = MEM.get(key); return e && e.exp > Date.now() ? e.n : 0;
+}
+async function bump(env, key, ttl) {
+  if (env.KV) { const n = (parseInt(await env.KV.get(key), 10) || 0) + 1; await env.KV.put(key, String(n), { expirationTtl: Math.max(60, ttl) }); return n; }
+  const now = Date.now(), e = MEM.get(key); const n = e && e.exp > now ? e.n + 1 : 1; MEM.set(key, { n, exp: now + ttl * 1000 }); return n;
+}
+function corsFor(req, env) {
+  const origin = req.headers.get('Origin') || '';
+  const allowed = String(env.ALLOWED_ORIGINS || 'https://app.paintworkzpro.com.au').split(',').map(s => s.trim()).filter(Boolean);
+  const h = { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
+  if (allowed.includes(origin)) h['Access-Control-Allow-Origin'] = origin;
+  return h;
+}
+async function readJson(req, max) {
+  const len = parseInt(req.headers.get('content-length') || '0', 10);
+  if (len > max) throw httpError(413, 'That file is too big — try a smaller photo', 'too_big');
+  const t = await req.text();
+  if (t.length > max) throw httpError(413, 'That file is too big — try a smaller photo', 'too_big');
+  try { return JSON.parse(t || '{}'); } catch { throw httpError(400, 'Bad request', 'bad_json'); }
+}
+function httpError(status, message, code) { const e = new Error(message); e.status = status; e.code = code || ''; e.expose = true; return e; }
+function json(o, status, headers) { return new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', ...headers } }); }
