@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.489'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.490'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -3386,6 +3386,7 @@ const firebaseConfig = {
             </div>
 
             <button class="add-main-btn" onclick="addPart()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();addPart();}">ADD PART +</button>
+            <button type="button" onclick="pwOpenCsvImport()" style="width:100%; margin-top:8px; min-height:42px; border:1.5px dashed #2196f3; border-radius:10px; background:transparent; color:#2196f3; font-weight:900; font-size:12px; cursor:pointer;">📥 Import parts — spreadsheet or 📷 scan a cut list</button>
             
             <!-- CTS EDGE TYPE SELECTOR -->
             <div id="ctsEdgePanel" style="display:none; margin-top:12px; background:#2c3e50; border-radius:10px; padding:12px;">
@@ -3946,7 +3947,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.489</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.490</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -4992,7 +4993,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.489</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.490</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -16142,6 +16143,380 @@ const firebaseConfig = {
         if (ctsCb) { ctsCb.checked = false; toggleCtsLabel(); }
         updateCtsEdgePanel();
     }
+
+
+    // ================================================================
+    // v1.16.490: IMPORT PARTS FROM A SPREADSHEET (CSV)
+    // Upload a .csv (or paste one) -> columns matched by name -> check every row -> add the good
+    // rows to the measure sheet. Anything the file doesn't say uses what's set on the measure sheet.
+    // Sizes are read in the shop's units (mm, or inches on imperial) and stored in mm like ADD PART.
+    // ================================================================
+    const PW_CSV_FIELDS = [
+        { k: 'qty',    label: 'Qty',          words: ['qty', 'quantity', 'qnty', 'no', 'count', 'pcs', 'pieces', 'number'] },
+        { k: 'h',      label: 'Length / Height', words: ['length', 'height', 'len', 'h', 'l', 'long', 'height mm', 'length mm'] },
+        { k: 'w',      label: 'Width',        words: ['width', 'w', 'wide', 'width mm'] },
+        { k: 'desc',   label: 'Description',  words: ['description', 'desc', 'part', 'item', 'name', 'part name', 'product', 'cabinet', 'label'] },
+        { k: 'prof',   label: 'Profile',      words: ['profile', 'style', 'door style', 'door profile', 'design', 'edge profile'] },
+        { k: 'color',  label: 'Colour',       words: ['colour', 'color', 'colour name', 'color name', 'paint', 'paint colour'] },
+        { k: 'finish', label: 'Finish',       words: ['finish', 'sheen', 'gloss level'] },
+        { k: 'brand',  label: 'Brand',        words: ['brand', 'paint brand', 'manufacturer'] },
+        { k: 'type',   label: 'Part type',    words: ['type', 'part type', 'kind', 'category'] },
+        { k: 'thk',    label: 'Thickness',    words: ['thickness', 'thick', 'thk', 'board', 'board thickness', 'depth', 't'] },
+        { k: 'mode',   label: 'Sides (SS/DS/SE)', words: ['sides', 'side', 'mode', 'faces', 'painted sides', 'ss/ds'] },
+        { k: 'edges',  label: 'Edges',        words: ['edges', 'edge', 'edging', 'edge count', 'edges painted'] },
+        { k: 'glass',  label: 'Glass door',   words: ['glass', 'glass door', 'glazed'] },
+        { k: 'client', label: 'Client (job)', words: ['client', 'customer', 'customer name', 'client name', 'company'] },
+        { k: 'job',    label: 'Job name / order (job)', words: ['job', 'job name', 'order', 'order no', 'order number', 'order #', 'reference', 'ref', 'po', 'po number'] },
+    ];
+    let _pwCsv = null; // { rows: [[...]], header: bool, map: {k: colIndex}, inches: bool }
+
+    // RFC-4180-ish: quotes, "" escapes, newlines inside quotes; comma / semicolon / tab picked automatically
+    function pwCsvParse(text) {
+        text = String(text || '').replace(/^﻿/, '');
+        const first = text.split(/\r?\n/).find(l => l.trim()) || '';
+        const count = ch => (first.match(new RegExp('\\' + ch, 'g')) || []).length;
+        const delim = count('\t') > count(',') && count('\t') >= count(';') ? '\t' : (count(';') > count(',') ? ';' : ',');
+        const rows = []; let row = [], cell = '', q = false;
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (q) {
+                if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+                else cell += c;
+            } else if (c === '"') q = true;
+            else if (c === delim) { row.push(cell); cell = ''; }
+            else if (c === '\n' || c === '\r') {
+                if (c === '\r' && text[i + 1] === '\n') i++;
+                row.push(cell); cell = '';
+                if (row.some(x => String(x).trim() !== '')) rows.push(row);
+                row = [];
+            } else cell += c;
+        }
+        row.push(cell);
+        if (row.some(x => String(x).trim() !== '')) rows.push(row);
+        return rows.map(r => r.map(x => String(x).trim()));
+    }
+    function pwCsvNorm(s) { return String(s || '').toLowerCase().replace(/[()\[\]_\-:.]/g, ' ').replace(/\b(mm|in|inch|inches|cm)\b/g, ' ').replace(/\s+/g, ' ').trim(); }
+    // Header row = first row where at least 2 cells are known column names
+    function pwCsvGuess(rows) {
+        const map = {};
+        const head = rows[0] || [];
+        let hits = 0;
+        head.forEach((cell, ci) => {
+            const n = pwCsvNorm(cell); if (!n) return;
+            for (const f of PW_CSV_FIELDS) {
+                if (map[f.k] != null) continue;
+                if (f.words.includes(n) || f.words.some(wd => wd.length > 3 && n.startsWith(wd + ' '))) { map[f.k] = ci; hits++; break; }
+            }
+        });
+        if (hits >= 2) return { header: true, map };
+        // No header: assume Qty, Length, Width, Description, Profile, Colour, Finish (template order)
+        const m2 = {}; ['qty', 'h', 'w', 'desc', 'prof', 'color', 'finish'].forEach((k, i) => { if (i < head.length) m2[k] = i; });
+        return { header: false, map: m2 };
+    }
+    function pwCsvNum(v) {
+        const s = String(v == null ? '' : v).replace(/,/g, '.').replace(/[^0-9.\-\/ ]/g, ' ').trim();
+        // inches like 23 1/2 or 23-1/2
+        const mix = s.match(/^(\d+)[ \-]+(\d+)\/(\d+)$/); if (mix) return parseInt(mix[1]) + parseInt(mix[2]) / parseInt(mix[3]);
+        const fr = s.match(/^(\d+)\/(\d+)$/); if (fr) return parseInt(fr[1]) / parseInt(fr[2]);
+        const n = parseFloat(s); return isNaN(n) ? NaN : n;
+    }
+    function pwCsvMatchProfile(v) {
+        const s = String(v || '').trim(); if (!s) return null;
+        const list = (typeof profiles !== 'undefined' && Array.isArray(profiles)) ? profiles : [];
+        const low = s.toLowerCase();
+        return list.find(p => p.toLowerCase() === low)
+            || list.find(p => { const c = (p.match(/\(([^)]+)\)\s*$/) || [])[1]; return c && c.toLowerCase() === low; })
+            || list.find(p => p.toLowerCase().replace(/\s*\([^)]*\)\s*$/, '') === low)
+            || list.find(p => p.toLowerCase().startsWith(low + ' ') || p.toLowerCase().startsWith(low + '('))
+            || null;
+    }
+    function pwCsvFinish(v) {
+        const s = String(v || '').toLowerCase().trim(); if (!s) return null;
+        if (/semi/.test(s)) return 'Semi Gloss';
+        if (/matt|flat|low sheen|lo sheen/.test(s)) return 'Matt';
+        if (/gloss|high/.test(s)) return 'Gloss';
+        if (/satin|sat/.test(s)) return 'Satin';
+        return undefined; // unknown word
+    }
+    function pwCsvMode(v) {
+        const s = String(v || '').toLowerCase().trim(); if (!s) return null;
+        if (/^se$|edge|return/.test(s)) return 'SE';
+        if (/^ds$|double|both|2/.test(s)) return 'DS';
+        if (/^ss$|single|one|1|face/.test(s)) return 'SS';
+        return undefined;
+    }
+    // Edges: 0-4 or words. Order in the app = [long, long, short, short].
+    function pwCsvEdges(v) {
+        const s = String(v || '').toLowerCase().trim(); if (!s) return null;
+        if (/^(none|no|0|n)$/.test(s)) return [false, false, false, false];
+        if (/^(all|4|yes|y|all 4|4 edges)$/.test(s)) return [true, true, true, true];
+        if (/^(2l|long|2 long|long edges|lengths)$/.test(s) || s === '2') return [true, true, false, false];
+        if (/^(2s|short|2 short|short edges|widths)$/.test(s)) return [false, false, true, true];
+        if (s === '1') return [true, false, false, false];
+        if (s === '3') return [true, true, true, false];
+        // cut-list style: "2L 1S", "1L", "2L2S", "2 long 1 short", or edge names "L1 L2 W1"
+        if (/^([lws][12][\s,+&]*)+$/.test(s)) {
+            const tk = s.match(/[lws][12]/g), nl = Math.min(2, tk.filter(t => t[0] === 'l').length), ns = Math.min(2, tk.filter(t => t[0] !== 'l').length);
+            return [nl > 0, nl > 1, ns > 0, ns > 1];
+        }
+        const lm = s.match(/(\d)\s*(long|l)(?![a-z])/), sm = s.match(/(\d)\s*(short|wide|s|w)(?![a-z])/);
+        if (lm || sm) { const nl = Math.min(2, lm ? +lm[1] : 0), ns = Math.min(2, sm ? +sm[1] : 0); return [nl > 0, nl > 1, ns > 0, ns > 1]; }
+        return undefined;
+    }
+    function pwCsvType(v) {
+        const s = String(v || '').toLowerCase().trim(); if (!s) return null;
+        if (/door/.test(s)) return 'Door';
+        if (/drawer|draw front|drw/.test(s)) return 'Drawer';
+        if (/panel|end|side|shelf|kick|filler|board/.test(s)) return 'Panel';
+        return 'Custom';
+    }
+    // Turn the file into parts the app understands, with a note on anything odd
+    function pwCsvBuild() {
+        const C = _pwCsv; if (!C) return [];
+        const g = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+        const defProf = g('prof-select') || ((typeof profiles !== 'undefined' && profiles[0]) || '');
+        const def = { prof: defProf, color: (g('p-color') || '').toUpperCase(), finish: g('p-finish') || 'Satin', brand: g('p-brand'),
+                      type: pType, mode: mode, thk: g('thk') };
+        const conv = n => C.inches ? n * 25.4 : n;
+        const body = C.header ? C.rows.slice(1) : C.rows;
+        const cell = (r, k) => (C.map[k] != null && C.map[k] !== '' && C.map[k] >= 0) ? (r[C.map[k]] || '') : '';
+        return body.map((r, i) => {
+            const notes = []; let bad = false;
+            const hN = pwCsvNum(cell(r, 'h')), wN = pwCsvNum(cell(r, 'w'));
+            let q = cell(r, 'qty') === '' ? 1 : Math.round(pwCsvNum(cell(r, 'qty')));
+            if (!(hN > 0) || !(wN > 0)) { bad = true; notes.push('no size'); }
+            if (!(q >= 1)) { bad = true; notes.push('qty?'); q = 1; }
+            const hMm = conv(hN), wMm = conv(wN);
+            if (!bad && (hMm > 3600 || wMm > 3600)) notes.push('over 3.6 m?');
+            if (!bad && (hMm < 20 || wMm < 20)) notes.push(C.inches ? 'very small' : 'very small — inches?');
+            if (q > 200) notes.push('qty ' + q + '?');
+            let prof = def.prof; const pv = cell(r, 'prof');
+            if (pv) { const m = pwCsvMatchProfile(pv); if (m) prof = m; else notes.push('profile "' + pv + '" not found — ' + def.prof); }
+            let fin = def.finish; const fv = cell(r, 'finish');
+            if (fv) { const f = pwCsvFinish(fv); if (f) fin = f; else notes.push('finish "' + fv + '"?'); }
+            let md = def.mode; const mv = cell(r, 'mode');
+            if (mv) { const m = pwCsvMode(mv); if (m) md = m; else notes.push('sides "' + mv + '"?'); }
+            let e = [false, false, false, false]; const ev = cell(r, 'edges');
+            if (ev) { const x = pwCsvEdges(ev); if (x) e = x; else notes.push('edges "' + ev + '"?'); }
+            const tv = cell(r, 'type'); const typ = tv ? pwCsvType(tv) : def.type;
+            const thkV = cell(r, 'thk'); let thkN = thkV !== '' ? pwCsvNum(thkV) : parseFloat(def.thk);
+            if (!(thkN > 0)) thkN = C.inches ? 0.75 : 18;
+            const gv = String(cell(r, 'glass')).toLowerCase().trim();
+            const glass = /^(y|yes|true|1|glass|x)$/.test(gv);
+            const desc = (cell(r, 'desc') || typ || 'Part').toUpperCase();
+            return { row: (C.header ? i + 2 : i + 1), bad, notes, q, h: hMm, w: wMm, desc, prof, fin, md, e, typ, glass,
+                     thk: conv(thkN), color: (cell(r, 'color') || def.color).toUpperCase(), brand: cell(r, 'brand') || def.brand,
+                     client: cell(r, 'client'), job: cell(r, 'job') };
+        });
+    }
+    function pwCsvPcs(list) { const n = list.reduce((t, p) => t + p.q, 0); return n + ' piece' + (n === 1 ? '' : 's'); }
+    function pwCsvEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+    function pwCsvRender() {
+        const box = document.getElementById('pwCsvBody'); if (!box || !_pwCsv) return;
+        const C = _pwCsv;
+        const head = C.header ? C.rows[0] : (C.rows[0] || []).map((_, i) => 'Column ' + (i + 1));
+        const opts = sel => '<option value="-1">— not in file —</option>' + head.map((h, i) => `<option value="${i}"${sel === i ? ' selected' : ''}>${pwCsvEsc(h || ('Column ' + (i + 1)))}</option>`).join('');
+        const parts = pwCsvBuild();
+        const good = parts.filter(p => !p.bad), skip = parts.length - good.length;
+        const unit = C.inches ? 'in' : 'mm';
+        const fmt = n => C.inches ? (Math.round(n / 25.4 * 100) / 100) : Math.round(n);
+        const aiBox = C.ai ? `<div style="background:rgba(175,82,222,0.14); border:2px solid #af52de; border-radius:10px; padding:10px 12px; margin-bottom:10px; font-size:12px; line-height:1.45;">
+                <div style="font-weight:900; color:#af52de;">🤖 Read by AI — check every size against the paper before adding</div>
+                ${(C.ai.notes || []).length ? `<div style="margin-top:4px;">${C.ai.notes.map(n => '• ' + pwCsvEsc(n)).join('<br>')}</div>` : ''}
+                ${C.ai.scansLeft != null ? `<div style="margin-top:4px; opacity:0.7;">${C.ai.scansLeft} scan${C.ai.scansLeft === 1 ? '' : 's'} left today</div>` : ''}
+            </div>` : '';
+        box.innerHTML = aiBox + `
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px; font-size:12px;">
+                <button type="button" id="pwCsvHdr" aria-pressed="${C.header}" style="min-height:36px; padding:0 12px; border-radius:8px; border:1px solid #888; font-weight:900; font-size:12px; background:${C.header ? '#2196f3' : 'transparent'}; color:${C.header ? '#fff' : 'inherit'};">${C.header ? '✓ ' : ''}First row is headings</button>
+                <span style="flex:1"></span>
+                <span style="font-weight:700;">Sizes:</span>
+                <button type="button" data-u="mm" class="pwCsvU" style="min-height:36px; padding:0 12px; border-radius:8px; border:1px solid #888; font-weight:900; font-size:12px; background:${C.inches ? 'transparent' : '#2196f3'}; color:${C.inches ? 'inherit' : '#fff'};">mm</button>
+                <button type="button" data-u="in" class="pwCsvU" style="min-height:36px; padding:0 12px; border-radius:8px; border:1px solid #888; font-weight:900; font-size:12px; background:${C.inches ? '#2196f3' : 'transparent'}; color:${C.inches ? '#fff' : 'inherit'};">in</button>
+            </div>
+            <details style="margin-bottom:8px; font-size:12px;" ${C.showMap ? 'open' : ''} id="pwCsvMapD">
+                <summary style="cursor:pointer; font-weight:900;">Columns (${Object.keys(C.map).filter(k => C.map[k] >= 0).length} matched) — tap to check</summary>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
+                    ${PW_CSV_FIELDS.map(f => `<label style="margin:0; font-size:11px;">${pwCsvEsc(f.label)}<select data-k="${f.k}" class="pwCsvMap" style="width:100%; height:34px; font-size:12px;">${opts(C.map[f.k] != null ? C.map[f.k] : -1)}</select></label>`).join('')}
+                </div>
+                <div style="font-size:10px; color:#888; margin-top:6px;">Anything not in the file uses what's set on the measure sheet now (colour, finish, profile, sides, thickness). Edges: 0–4, "all", "long", "short" or like "2L 1S".</div>
+            </details>
+            <div style="font-size:13px; font-weight:900; margin:6px 0;">${good.length} line${good.length === 1 ? '' : 's'} · ${pwCsvPcs(good)} ready${skip ? ` · <span style="color:#ff3b30;">${skip} row${skip === 1 ? '' : 's'} skipped</span>` : ''}</div>
+            <div class="pwCsvTable" style="border:1px solid rgba(128,128,128,.35); border-radius:8px;">
+                <table style="width:100%; border-collapse:collapse; font-size:11px;">
+                    <thead><tr style="position:sticky; top:0; background:#2c2c2e; color:#fff;">
+                        <th style="padding:5px;">Row</th><th>Qty</th><th>Size (${unit})</th><th style="text-align:left;">Part</th><th style="text-align:left;">Colour · finish</th><th style="text-align:left;">Check</th></tr></thead>
+                    <tbody>${parts.map(p => `<tr style="border-top:1px solid rgba(128,128,128,.25); ${p.bad ? 'opacity:.5; text-decoration:line-through;' : ''}">
+                        <td style="padding:5px; text-align:center;">${p.row}</td>
+                        <td style="text-align:center;">${p.q}</td>
+                        <td style="text-align:center; white-space:nowrap;">${p.bad ? '—' : fmt(p.h) + ' × ' + fmt(p.w)}</td>
+                        <td>${pwCsvEsc(p.desc)}<div style="font-size:9px; color:#888;">${pwCsvEsc(p.prof)} · ${p.md}${p.e.some(Boolean) ? ' · ' + p.e.filter(Boolean).length + ' edges' : ''}${p.glass ? ' · glass' : ''}</div></td>
+                        <td>${pwCsvEsc(p.color || '—')}<div style="font-size:9px; color:#888;">${pwCsvEsc(p.fin)}</div></td>
+                        <td style="color:${p.bad ? '#ff3b30' : p.notes.length ? '#ff9500' : '#34c759'}; font-weight:700;">${p.bad ? '✗ ' : p.notes.length ? '⚠ ' : '✓'}${pwCsvEsc(p.notes.join(', '))}</td>
+                    </tr>`).join('')}</tbody>
+                </table>
+            </div>
+            <div class="pwCsvAddWrap"><button type="button" id="pwCsvAdd" ${good.length ? '' : 'disabled'} style="width:100%; margin-top:10px; min-height:48px; border:none; border-radius:10px; background:${good.length ? '#34c759' : '#888'}; color:#fff; font-weight:900; font-size:15px; cursor:pointer;">Add ${pwCsvPcs(good)} to this job</button></div>`;
+        box.querySelectorAll('.pwCsvMap').forEach(s => s.onchange = () => { C.map[s.dataset.k] = parseInt(s.value); C.showMap = true; pwCsvRender(); });
+        box.querySelectorAll('.pwCsvU').forEach(b => b.onclick = () => { C.inches = b.dataset.u === 'in'; pwCsvRender(); });
+        const hd = document.getElementById('pwCsvHdr'); if (hd) hd.onclick = () => { C.header = !C.header; pwCsvRender(); };
+        const md = document.getElementById('pwCsvMapD'); if (md) md.ontoggle = () => { C.showMap = md.open; };
+        const ab = document.getElementById('pwCsvAdd'); if (ab) ab.onclick = pwCsvApply;
+    }
+    function pwCsvLoadText(text) {
+        const rows = pwCsvParse(text);
+        if (!rows.length) { notify('⚠️ Nothing found in that file'); return; }
+        const g = pwCsvGuess(rows);
+        _pwCsv = { rows, header: g.header, map: g.map, inches: isImperial(), showMap: !g.header };
+        const pick = document.getElementById('pwCsvPick'); if (pick) pick.style.display = 'none';
+        pwCsvRender();
+    }
+    function pwCsvApply() {
+        if (!canCreateJobs()) { showUpgradePrompt(freeJobLimitReached() ? 'job-limit' : 'solo'); return; }
+        const parts = pwCsvBuild().filter(p => !p.bad);
+        if (!parts.length) return;
+        parts.forEach(p => {
+            const h = String(Math.round(p.h * 10) / 10), w = String(Math.round(p.w * 10) / 10), thk = String(Math.round(p.thk * 10) / 10);
+            const ser = p.md === 'SE' ? loadDefaultSettings().seReturn : undefined;
+            let sqm = '0.000';
+            try { sqm = calculateItemSQM({ h, w, thk, mode: p.md, e: p.e, ser }).toFixed(3); } catch(e) {}
+            items.push({
+                h, w, qty: p.q, desc: p.desc, prof: p.prof,
+                fm: String(p.prof || '').toLowerCase().startsWith('plain') ? 'Flat' : 'Moulded',
+                mode: p.md, e: p.e, sqm, ...(ser ? { ser } : {}),
+                brand: p.brand, color: p.color, code: '', finish: p.fin, type: p.typ, thk,
+                cts: false, isGlass: p.glass
+            });
+        });
+        // Job details from the file only fill boxes that are still empty
+        const first = parts[0] || {};
+        try {
+            const cli = document.getElementById('cli');
+            if (first.client && cli && !cli.value) {
+                if (![...cli.options].some(o => o.value === first.client)) { const o = document.createElement('option'); o.value = first.client; o.textContent = first.client; cli.appendChild(o); }
+                cli.value = first.client;
+            }
+            const jnm = document.getElementById('jNm');
+            if (first.job && jnm && !jnm.value) jnm.value = first.job;
+        } catch(e) {}
+        render(); saveData();
+        pwCsvClose();
+        notify('📥 ' + parts.length + ' part' + (parts.length === 1 ? '' : 's') + ' added — check them, then save the job', 3500);
+    }
+    function pwCsvClose() { const m = document.getElementById('pwCsvModal'); if (m) m.remove(); _pwCsv = null; }
+    function pwCsvTemplate() {
+        const u = isImperial() ? 'in' : 'mm';
+        const csv = `Qty,Length (${u}),Width (${u}),Description,Profile,Colour,Finish,Sides,Edges,Thickness (${u}),Type,Glass\r\n` +
+            (isImperial() ? `2,30,15,PANTRY DOOR,Shaker,Alabaster,Satin,SS,all,0.75,Door,no\r\n1,20,10,DRAWER FRONT,Plain,Alabaster,Satin,SS,all,0.75,Drawer,no\r\n`
+                          : `2,720,396,PANTRY DOOR,Shaker,Alabaster,Satin,SS,all,18,Door,no\r\n1,450,140,DRAWER FRONT,Plain,Alabaster,Satin,SS,all,18,Drawer,no\r\n`);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+        a.download = 'paintworkz-parts-template.csv';
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+    // v1.16.490: 📷 scan a photo / PDF of a cut list. The AI runs in our own Cloudflare Worker (paintworkz-ai):
+    // it checks the login + plan, keeps the API key, and only reads cut lists. Its answer goes into the
+    // same check screen as a CSV, so every part is looked at before it's added.
+    const PW_AI_URL = 'https://paintworkz-ai.cjbed.workers.dev';
+    function pwCsvImgToJpeg(file, max) {
+        return new Promise((res, rej) => {
+            const url = URL.createObjectURL(file); const im = new Image();
+            im.onload = () => {
+                const k = Math.min(1, max / Math.max(im.width, im.height));
+                const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+                const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+                URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.85).split(',')[1]);
+            };
+            im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('That photo couldn\'t be opened')); };
+            im.src = url;
+        });
+    }
+    function pwCsvFileB64(file) {
+        return new Promise((res, rej) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(',')[1]); rd.onerror = () => rej(new Error('Couldn\'t read that file')); rd.readAsDataURL(file); });
+    }
+    async function pwCsvScan(file) {
+        if (!file) return;
+        const pdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name);
+        if (!pdf && !/^image\//.test(file.type)) { notify('⚠️ Pick a photo or a PDF'); return; }
+        if (pdf && file.size > 8 * 1024 * 1024) { notify('⚠️ That PDF is over 8 MB — try a photo of the page instead', 4000); return; }
+        const pick = document.getElementById('pwCsvPick'), body = document.getElementById('pwCsvBody');
+        if (pick) pick.style.display = 'none';
+        if (body) body.innerHTML = `<div style="text-align:center; padding:36px 10px;"><div style="font-size:34px;">🤖</div><div style="font-weight:900; font-size:15px; margin-top:8px;">Reading your cut list…</div><div style="font-size:12px; opacity:0.7; margin-top:4px;">Usually 20–40 seconds. Keep this screen open.</div></div>`;
+        const back = msg => { if (msg) notify(msg, 4500); if (pick) pick.style.display = ''; if (body) body.innerHTML = ''; };
+        try {
+            const u = window.firebaseAuth && window.firebaseAuth.currentUser;
+            if (!u) return back('⚠️ Please sign in again first');
+            const data = pdf ? await pwCsvFileB64(file) : await pwCsvImgToJpeg(file, 2000);
+            const tok = await u.getIdToken();
+            let r, out;
+            try {
+                r = await fetch(PW_AI_URL + '/v1/scan-parts', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+                    body: JSON.stringify({ shopUid: pwSafeUid(), file: { mediaType: pdf ? 'application/pdf' : 'image/jpeg', data }, units: getUnits(), profiles: (typeof profiles !== 'undefined' ? profiles : []).slice(0, 80) }) });
+                out = await r.json().catch(() => ({}));
+            } catch(e) { return back('⚠️ Scanning isn\'t available right now — check your internet, or use a CSV'); }
+            if (!document.getElementById('pwCsvModal')) return; // closed while it was reading
+            if (!r.ok || !out.ok) {
+                const code = out.code || '';
+                if (code === 'plan') { back(); pwCsvClose(); showUpgradePrompt('pro'); return; }
+                if (code === 'ai_billing') { try { window.pwReportError && window.pwReportError('ai-scan', String(out.error || 'AI key/credit problem')); } catch(e) {} return back('⚠️ Scanning has a problem on our end — we\'ve been told. Use a CSV for now.'); }
+                if (code === 'not_configured' || r.status === 404) return back('⚠️ Scanning isn\'t switched on yet');
+                return back('⚠️ ' + (out.error || 'Scanning didn\'t work — try again'));
+            }
+            const parts = Array.isArray(out.parts) ? out.parts : [];
+            if (!parts.length) return back('⚠️ No parts found on that — try a clearer, straight-on photo');
+            const v = x => (x == null ? '' : String(x));
+            const rows = [['Qty', 'Length', 'Width', 'Description', 'Profile', 'Colour', 'Finish', 'Edges', 'Thickness', 'Type', 'Customer', 'Order']]
+                .concat(parts.map(p => [v(p.qty), v(p.h), v(p.w), v(p.desc), v(p.profile), v(p.colour), v(p.finish), v(p.edges), v(p.thk), v(p.type), v(out.client), v(out.job)]));
+            const g = pwCsvGuess(rows);
+            _pwCsv = { rows, header: true, map: g.map, inches: out.units === 'in', showMap: false, ai: { notes: out.notes || [], scansLeft: out.scansLeft } };
+            pwCsvRender();
+        } catch(e) {
+            back('⚠️ ' + (e && e.message ? e.message : 'Scanning didn\'t work — try again'));
+        }
+    }
+    function pwOpenCsvImport() {
+        if (!canCreateJobs()) { showUpgradePrompt(freeJobLimitReached() ? 'job-limit' : 'solo'); return; }
+        pwCsvClose();
+        const ov = document.createElement('div');
+        ov.id = 'pwCsvModal';
+        ov.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:100000; display:flex; align-items:center; justify-content:center; padding:max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom)); box-sizing:border-box;';
+        if (!document.getElementById('pwCsvCss')) { const st = document.createElement('style'); st.id = 'pwCsvCss'; // v1.16.490: one scroll area on phones (Safari toolbars eat vh; nested scrollers were hard to drag)
+            st.textContent = '#pwCsvModal .pwCsvBox{max-height:92vh;max-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}#pwCsvModal .pwCsvTable{max-height:none;overflow:visible}#pwCsvModal .pwCsvAddWrap{position:sticky;bottom:-16px;margin:0 -16px -16px;padding:10px 16px 16px;background:inherit;z-index:2}@media (min-width:700px) and (min-height:700px){#pwCsvModal .pwCsvTable{max-height:42vh;overflow:auto}}';
+            document.head.appendChild(st); }
+        const dm = document.body.getAttribute('data-theme') === 'dark' || (document.body.getAttribute('data-theme') !== 'light' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+        ov.innerHTML = `<div class="pwCsvBox" style="background:${dm ? '#1c1c1e' : '#fff'}; color:${dm ? '#f2f2f7' : '#1c1c1e'}; border-radius:16px; width:100%; max-width:640px; padding:16px; box-sizing:border-box; box-shadow:0 12px 40px rgba(0,0,0,.5); font-family:-apple-system,sans-serif;">
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+                <div style="font-size:17px; font-weight:900; flex:1;">📥 Import parts</div>
+                <button type="button" id="pwCsvX" aria-label="Close" style="width:40px; height:40px; border-radius:10px; border:none; background:rgba(128,128,128,.2); color:inherit; font-size:18px; cursor:pointer;">✕</button>
+            </div>
+            <div id="pwCsvPick">
+                <div style="font-size:12px; color:#888; margin-bottom:10px;">Use the cut list you already send your board supplier. A <strong>CSV</strong> (Excel: File → Save As → CSV) or pasted rows are read straight in; a photo or PDF is read by AI. Either way you check every part before anything is added.</div>
+                <label style="display:flex; align-items:center; justify-content:center; min-height:56px; border:2px dashed #2196f3; border-radius:12px; font-weight:900; font-size:14px !important; color:#2196f3 !important; text-transform:none !important; cursor:pointer; margin-bottom:8px;">📄 Choose a CSV file<input type="file" id="pwCsvFile" accept=".csv,.txt,.tsv,text/csv,text/plain" style="display:none;"></label>
+                <label style="display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:56px; border:2px solid #af52de; border-radius:12px; font-weight:900; font-size:14px !important; color:#af52de !important; text-transform:none !important; cursor:pointer; margin-bottom:10px; text-align:center; padding:6px;">📷 Scan a photo or PDF of the cut list<span style="font-size:11px !important; font-weight:700; opacity:0.85; text-transform:none !important; color:#af52de !important;">AI reads it — you check every part</span><input type="file" id="pwCsvScanFile" accept="image/*,application/pdf,.pdf" style="display:none;"></label>
+                <textarea id="pwCsvPaste" placeholder="…or paste rows here (copy them straight out of Excel or Google Sheets)" style="width:100%; box-sizing:border-box; min-height:90px; font-size:12px; border-radius:10px; padding:8px;"></textarea>
+                <div style="display:flex; gap:8px; margin-top:8px;">
+                    <button type="button" id="pwCsvGo" style="flex:1; min-height:44px; border:none; border-radius:10px; background:#2196f3; color:#fff; font-weight:900; cursor:pointer;">Read pasted rows</button>
+                    <button type="button" id="pwCsvTpl" style="flex:1; min-height:44px; border-radius:10px; border:1px solid #888; background:transparent; color:inherit; font-weight:900; cursor:pointer;">⬇ Blank template</button>
+                </div>
+            </div>
+            <div id="pwCsvBody"></div>
+        </div>`;
+        document.body.appendChild(ov);
+        ov.querySelector('#pwCsvX').onclick = pwCsvClose;
+        ov.addEventListener('click', e => { if (e.target === ov) pwCsvClose(); });
+        ov.querySelector('#pwCsvTpl').onclick = pwCsvTemplate;
+        ov.querySelector('#pwCsvGo').onclick = () => { const t = ov.querySelector('#pwCsvPaste').value; if (t.trim()) pwCsvLoadText(t); else notify('Paste some rows first'); };
+        ov.querySelector('#pwCsvScanFile').onchange = e => pwCsvScan(e.target.files && e.target.files[0]);
+        ov.querySelector('#pwCsvFile').onchange = e => {
+            const f = e.target.files && e.target.files[0]; if (!f) return;
+            if (/\.xlsx?$/i.test(f.name)) { notify('⚠️ That\'s an Excel file — save it as CSV first (File → Save As → CSV)', 4000); return; }
+            const rd = new FileReader(); rd.onload = () => pwCsvLoadText(rd.result); rd.readAsText(f);
+        };
+    }
+    window.pwOpenCsvImport = pwOpenCsvImport;
+    window.pwCsvParse = pwCsvParse;
+    window.pwCsvLoadText = pwCsvLoadText;
+    window.pwCsvScan = pwCsvScan;
 
     function filterPanels(filterType) {
         currentPanelFilter = filterType;

@@ -1700,7 +1700,7 @@ window.getTooltipKey = getTooltipKey;
 </script>
 </head>
 <body>
-<div id="devBanner">🚧 DEVELOPMENT VERSION — LIVE DATA — v1.16.490-dev (open in Incognito / separate browser) 🚧</div>
+<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.490 · LIVE DATA 🚧</div>
 
 <!-- COPYRIGHT NOTICE -->
 <div id="copyrightBanner" style="display:none;">
@@ -16255,6 +16255,13 @@ const firebaseConfig = {
         if (/^(2s|short|2 short|short edges|widths)$/.test(s)) return [false, false, true, true];
         if (s === '1') return [true, false, false, false];
         if (s === '3') return [true, true, true, false];
+        // cut-list style: "2L 1S", "1L", "2L2S", "2 long 1 short", or edge names "L1 L2 W1"
+        if (/^([lws][12][\s,+&]*)+$/.test(s)) {
+            const tk = s.match(/[lws][12]/g), nl = Math.min(2, tk.filter(t => t[0] === 'l').length), ns = Math.min(2, tk.filter(t => t[0] !== 'l').length);
+            return [nl > 0, nl > 1, ns > 0, ns > 1];
+        }
+        const lm = s.match(/(\d)\s*(long|l)(?![a-z])/), sm = s.match(/(\d)\s*(short|wide|s|w)(?![a-z])/);
+        if (lm || sm) { const nl = Math.min(2, lm ? +lm[1] : 0), ns = Math.min(2, sm ? +sm[1] : 0); return [nl > 0, nl > 1, ns > 0, ns > 1]; }
         return undefined;
     }
     function pwCsvType(v) {
@@ -16303,6 +16310,7 @@ const firebaseConfig = {
                      client: cell(r, 'client'), job: cell(r, 'job') };
         });
     }
+    function pwCsvPcs(list) { const n = list.reduce((t, p) => t + p.q, 0); return n + ' piece' + (n === 1 ? '' : 's'); }
     function pwCsvEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
     function pwCsvRender() {
         const box = document.getElementById('pwCsvBody'); if (!box || !_pwCsv) return;
@@ -16331,10 +16339,10 @@ const firebaseConfig = {
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
                     ${PW_CSV_FIELDS.map(f => `<label style="margin:0; font-size:11px;">${pwCsvEsc(f.label)}<select data-k="${f.k}" class="pwCsvMap" style="width:100%; height:34px; font-size:12px;">${opts(C.map[f.k] != null ? C.map[f.k] : -1)}</select></label>`).join('')}
                 </div>
-                <div style="font-size:10px; color:#888; margin-top:6px;">Anything not in the file uses what's set on the measure sheet now (colour, finish, profile, sides, thickness). Edges: 0–4, "all", "long" or "short".</div>
+                <div style="font-size:10px; color:#888; margin-top:6px;">Anything not in the file uses what's set on the measure sheet now (colour, finish, profile, sides, thickness). Edges: 0–4, "all", "long", "short" or like "2L 1S".</div>
             </details>
-            <div style="font-size:13px; font-weight:900; margin:6px 0;">${good.length} part${good.length === 1 ? '' : 's'} ready${skip ? ` · <span style="color:#ff3b30;">${skip} row${skip === 1 ? '' : 's'} skipped</span>` : ''}</div>
-            <div style="max-height:42vh; overflow:auto; border:1px solid rgba(128,128,128,.35); border-radius:8px;">
+            <div style="font-size:13px; font-weight:900; margin:6px 0;">${good.length} line${good.length === 1 ? '' : 's'} · ${pwCsvPcs(good)} ready${skip ? ` · <span style="color:#ff3b30;">${skip} row${skip === 1 ? '' : 's'} skipped</span>` : ''}</div>
+            <div class="pwCsvTable" style="border:1px solid rgba(128,128,128,.35); border-radius:8px;">
                 <table style="width:100%; border-collapse:collapse; font-size:11px;">
                     <thead><tr style="position:sticky; top:0; background:#2c2c2e; color:#fff;">
                         <th style="padding:5px;">Row</th><th>Qty</th><th>Size (${unit})</th><th style="text-align:left;">Part</th><th style="text-align:left;">Colour · finish</th><th style="text-align:left;">Check</th></tr></thead>
@@ -16348,7 +16356,7 @@ const firebaseConfig = {
                     </tr>`).join('')}</tbody>
                 </table>
             </div>
-            <button type="button" id="pwCsvAdd" ${good.length ? '' : 'disabled'} style="width:100%; margin-top:10px; min-height:48px; border:none; border-radius:10px; background:${good.length ? '#34c759' : '#888'}; color:#fff; font-weight:900; font-size:15px; cursor:pointer;">Add ${good.length} part${good.length === 1 ? '' : 's'} to this job</button>`;
+            <div class="pwCsvAddWrap"><button type="button" id="pwCsvAdd" ${good.length ? '' : 'disabled'} style="width:100%; margin-top:10px; min-height:48px; border:none; border-radius:10px; background:${good.length ? '#34c759' : '#888'}; color:#fff; font-weight:900; font-size:15px; cursor:pointer;">Add ${pwCsvPcs(good)} to this job</button></div>`;
         box.querySelectorAll('.pwCsvMap').forEach(s => s.onchange = () => { C.map[s.dataset.k] = parseInt(s.value); C.showMap = true; pwCsvRender(); });
         box.querySelectorAll('.pwCsvU').forEach(b => b.onclick = () => { C.inches = b.dataset.u === 'in'; pwCsvRender(); });
         const hd = document.getElementById('pwCsvHdr'); if (hd) hd.onclick = () => { C.header = !C.header; pwCsvRender(); };
@@ -16472,9 +16480,12 @@ const firebaseConfig = {
         pwCsvClose();
         const ov = document.createElement('div');
         ov.id = 'pwCsvModal';
-        ov.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:100000; display:flex; align-items:center; justify-content:center; padding:12px;';
+        ov.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:100000; display:flex; align-items:center; justify-content:center; padding:max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom)); box-sizing:border-box;';
+        if (!document.getElementById('pwCsvCss')) { const st = document.createElement('style'); st.id = 'pwCsvCss'; // v1.16.490: one scroll area on phones (Safari toolbars eat vh; nested scrollers were hard to drag)
+            st.textContent = '#pwCsvModal .pwCsvBox{max-height:92vh;max-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}#pwCsvModal .pwCsvTable{max-height:none;overflow:visible}#pwCsvModal .pwCsvAddWrap{position:sticky;bottom:-16px;margin:0 -16px -16px;padding:10px 16px 16px;background:inherit;z-index:2}@media (min-width:700px) and (min-height:700px){#pwCsvModal .pwCsvTable{max-height:42vh;overflow:auto}}';
+            document.head.appendChild(st); }
         const dm = document.body.getAttribute('data-theme') === 'dark' || (document.body.getAttribute('data-theme') !== 'light' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
-        ov.innerHTML = `<div style="background:${dm ? '#1c1c1e' : '#fff'}; color:${dm ? '#f2f2f7' : '#1c1c1e'}; border-radius:16px; width:100%; max-width:640px; max-height:92vh; overflow:auto; padding:16px; box-shadow:0 12px 40px rgba(0,0,0,.5); font-family:-apple-system,sans-serif;">
+        ov.innerHTML = `<div class="pwCsvBox" style="background:${dm ? '#1c1c1e' : '#fff'}; color:${dm ? '#f2f2f7' : '#1c1c1e'}; border-radius:16px; width:100%; max-width:640px; padding:16px; box-sizing:border-box; box-shadow:0 12px 40px rgba(0,0,0,.5); font-family:-apple-system,sans-serif;">
             <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
                 <div style="font-size:17px; font-weight:900; flex:1;">📥 Import parts</div>
                 <button type="button" id="pwCsvX" aria-label="Close" style="width:40px; height:40px; border-radius:10px; border:none; background:rgba(128,128,128,.2); color:inherit; font-size:18px; cursor:pointer;">✕</button>
