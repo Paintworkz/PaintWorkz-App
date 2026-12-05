@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.497'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.498'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -3947,7 +3947,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.497</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.498</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -4998,7 +4998,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.497</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.498</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -5308,9 +5308,9 @@ const firebaseConfig = {
                             <div style="display:flex; gap:5px;">
                                 <button onclick="buildReports()" style="padding:6px 14px; border:none; border-radius:5px; background:#2196f3; color:#fff; font-weight:900; font-size:11px; cursor:pointer; flex:1;">▶ RUN</button>
                                 <button onclick="printReports()" style="padding:6px 10px; border:none; border-radius:5px; background:#4caf50; color:#fff; font-weight:900; font-size:11px; cursor:pointer;">🖨 Print</button>
-                                <button onclick="pwOpenWeeklyReport()" style="padding:6px 10px; border:none; border-radius:5px; background:#d4af37; color:#000; font-weight:900; font-size:11px; cursor:pointer;" title="Big printout: completed jobs per week since the shop opened">📅 Weekly printout</button>
                                 <button onclick="showReportSectionPicker()" style="padding:6px 10px; border:none; border-radius:5px; background:#9c27b0; color:#fff; font-weight:900; font-size:11px; cursor:pointer;" title="Choose which sections to include">⚙️</button>
                             </div>
+                            <button onclick="pwOpenWeeklyReport()" style="width:100%; margin-top:5px; padding:7px 10px; border:none; border-radius:5px; background:#d4af37; color:#000; font-weight:900; font-size:11px; cursor:pointer;" title="Big printout: completed jobs per week since the shop opened">📅 Weekly printout</button>
 
                         </div>
                     </div>
@@ -27028,8 +27028,85 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
         console.log('    Preview closed');
     }
 
+    // v1.16.498: iPhone/iPad full screen viewer inside the app. Opening the PDF in a new window
+    // failed on iPhone ("WebKitBlobResource error 1"): the Safari window can't read the app's file.
+    async function pwPdfFullView() {
+        const lib = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
+        if (!lib) { notify('⏳ PDF viewer still loading — try again in a moment'); return; }
+        const old = document.getElementById('pwPdfFull'); if (old) old.remove();
+        const ov = document.createElement('div');
+        ov.id = 'pwPdfFull';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:1000001;background:#2b2b2e;display:flex;flex-direction:column;';
+        const bs = 'border:none;border-radius:8px;font-weight:900;font-size:16px;padding:8px 14px;cursor:pointer;';
+        ov.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;background:#1c1c1e;border-bottom:2px solid #d4af37;flex-shrink:0;">'
+            + '<button data-z="-1" style="' + bs + 'background:#3a3a3c;color:#fff;">−</button>'
+            + '<span id="pwPdfFullZ" style="color:#d4af37;font-weight:900;font-size:13px;min-width:46px;text-align:center;">100%</span>'
+            + '<button data-z="1" style="' + bs + 'background:#3a3a3c;color:#fff;">+</button>'
+            + '<span id="pwPdfFullInfo" style="flex:1;color:#aaa;font-size:12px;text-align:center;">Loading…</span>'
+            + '<button id="pwPdfFullX" style="' + bs + 'background:#d4af37;color:#000;">✕ Close</button></div>'
+            + '<div id="pwPdfFullBox" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:8px;min-height:0;"><div id="pwPdfFullPages"></div></div>';
+        document.body.appendChild(ov);
+        const box = ov.querySelector('#pwPdfFullBox'), pages = ov.querySelector('#pwPdfFullPages');
+        const urls = [];
+        let zoom = 1, alive = true;
+        const setZoom = (z, cx, cy) => {
+            z = Math.max(1, Math.min(4, z));
+            const fx = (box.scrollLeft + (cx == null ? box.clientWidth / 2 : cx)) / Math.max(1, box.scrollWidth);
+            const fy = (box.scrollTop + (cy == null ? box.clientHeight / 2 : cy)) / Math.max(1, box.scrollHeight);
+            zoom = z;
+            pages.style.width = (z * 100) + '%';
+            ov.querySelector('#pwPdfFullZ').textContent = Math.round(z * 100) + '%';
+            box.scrollLeft = fx * box.scrollWidth - (cx == null ? box.clientWidth / 2 : cx);
+            box.scrollTop = fy * box.scrollHeight - (cy == null ? box.clientHeight / 2 : cy);
+        };
+        const close = () => { alive = false; urls.forEach(u => URL.revokeObjectURL(u)); ov.remove(); };
+        ov.querySelector('#pwPdfFullX').onclick = close;
+        ov.querySelectorAll('[data-z]').forEach(b => b.onclick = () => setZoom(zoom * (b.dataset.z === '1' ? 1.5 : 1 / 1.5)));
+        // pinch to zoom (the app turns off the phone's own page zoom)
+        let z0 = 1;
+        box.addEventListener('gesturestart', e => { e.preventDefault(); z0 = zoom; });
+        box.addEventListener('gesturechange', e => { e.preventDefault(); const r = box.getBoundingClientRect(); setZoom(z0 * e.scale, e.clientX - r.left, e.clientY - r.top); });
+        box.addEventListener('gestureend', e => e.preventDefault());
+        let lastTap = 0;   // double tap: zoom in / back out
+        box.addEventListener('touchend', e => {
+            if (e.touches.length || e.changedTouches.length !== 1) return;
+            const t = Date.now(), p = e.changedTouches[0], r = box.getBoundingClientRect();
+            if (t - lastTap < 300) { e.preventDefault(); setZoom(zoom > 1.2 ? 1 : 2.5, p.clientX - r.left, p.clientY - r.top); lastTap = 0; } else lastTap = t;
+        });
+        try {
+            lib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            const blob = pwCurrentPdfBlob();
+            const src = blob ? { data: new Uint8Array(await blob.arrayBuffer()) } : currentPDFData;
+            const pdf = await lib.getDocument(src).promise;
+            const info = ov.querySelector('#pwPdfFullInfo');
+            for (let n = 1; n <= pdf.numPages && alive; n++) {
+                info.textContent = 'Loading page ' + n + ' of ' + pdf.numPages + '…';
+                const page = await pdf.getPage(n);
+                const v1 = page.getViewport({ scale: 1 });
+                const vp = page.getViewport({ scale: Math.min(2400 / v1.width, 4) });   // sharp enough to zoom in, light on memory
+                const c = document.createElement('canvas');
+                c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+                await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+                const jb = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
+                c.width = c.height = 0;
+                if (!alive) break;
+                const img = document.createElement('img');
+                img.style.cssText = 'display:block;width:100%;height:auto;margin:0 0 8px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.4);';
+                if (jb) { const u = URL.createObjectURL(jb); urls.push(u); img.src = u; }
+                pages.appendChild(img);
+            }
+            info.textContent = pdf.numPages + ' page' + (pdf.numPages === 1 ? '' : 's') + ' · pinch or double tap to zoom';
+        } catch (e) {
+            console.error('full screen pdf', e);
+            close();
+            notify('Could not open full screen — use SAVE instead');
+        }
+    }
+    window.pwPdfFullView = pwPdfFullView;
+
     function openPDFFullScreen() {
         if (!currentPDFData) return;
+        if (pwIsIOS()) { pwPdfFullView(); return; }   // v1.16.498
         try {
             if (currentPDFData.startsWith('blob:')) {
                 window.open(currentPDFData, '_blank');
