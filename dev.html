@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.495-dev'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.496-dev'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -1700,7 +1700,7 @@ window.getTooltipKey = getTooltipKey;
 </script>
 </head>
 <body>
-<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.495 · LIVE DATA 🚧</div>
+<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.496 · LIVE DATA 🚧</div>
 
 <!-- COPYRIGHT NOTICE -->
 <div id="copyrightBanner" style="display:none;">
@@ -3948,7 +3948,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.495</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.496</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -4999,7 +4999,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.495</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.496</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -5309,6 +5309,7 @@ const firebaseConfig = {
                             <div style="display:flex; gap:5px;">
                                 <button onclick="buildReports()" style="padding:6px 14px; border:none; border-radius:5px; background:#2196f3; color:#fff; font-weight:900; font-size:11px; cursor:pointer; flex:1;">▶ RUN</button>
                                 <button onclick="printReports()" style="padding:6px 10px; border:none; border-radius:5px; background:#4caf50; color:#fff; font-weight:900; font-size:11px; cursor:pointer;">🖨 Print</button>
+                                <button onclick="pwOpenWeeklyReport()" style="padding:6px 10px; border:none; border-radius:5px; background:#d4af37; color:#000; font-weight:900; font-size:11px; cursor:pointer;" title="Big printout: completed jobs per week since the shop opened">📅 Weekly printout</button>
                                 <button onclick="showReportSectionPicker()" style="padding:6px 10px; border:none; border-radius:5px; background:#9c27b0; color:#fff; font-weight:900; font-size:11px; cursor:pointer;" title="Choose which sections to include">⚙️</button>
                             </div>
 
@@ -22663,6 +22664,48 @@ const firebaseConfig = {
     }
     window.sortJobBreakdown = sortJobBreakdown;
 
+    // v1.16.496: one shared estimate of a job's value (ex tax) — used by the Reports tab and the
+    // production printout so both always agree. Same maths as before (moved, not changed).
+    function pwJobEstValue(job, sqm) {
+        if (sqm == null) sqm = parseFloat(job.totalSqm) || 0;
+        // Estimate job value from items
+        var _jv=0;
+        // v1.16.460: priced exactly like the quote (matrix by profile + finish, Clear, glass doors)
+        (job.items||[]).forEach(function(it){
+            try { _jv += (calculateLinePrice(it).lineCost || 0); } catch(e) {}
+        });
+        // v1.16.446: if charges were applied (estimate/quote/invoice), use that saved total
+        // (ex-GST) so the value includes surcharges, delivery, courier and other charges,
+        // at the prices quoted at the time. Otherwise fall back to the base calculation.
+        job._estFromCharges=false;
+        try{
+            // v1.16.460: newest saved charges entry (by date) — lastCharges on an older
+            // copy of the job could still hold a previous estimate
+            var _lc=job.lastCharges||null;
+            (job.chargesHistory||[]).forEach(function(c){
+                if(c && parseFloat(c.totalWithCharges)>0 && (!_lc || String(c.appliedAt||'') > String(_lc.appliedAt||''))) _lc=c;
+            });
+            var _tw=_lc?parseFloat(_lc.totalWithCharges):0;
+            if(_tw>0){
+                var _g=parseFloat(_lc.gstRate); if(!(_g>=0&&_g<1)) _g=0.10;
+                _jv=_tw/(1+_g);
+                job._estFromCharges=true;
+            }
+        }catch(_ce){}
+        // v1.16.446: small job setup fee — the PDF adds it automatically for jobs under the
+        // threshold, but older saved totals (and jobs with no charges yet) don't include it
+        try{
+            if(!window._rptSJ){var _ac=(typeof loadAdditionalCharges==='function')?loadAdditionalCharges():{};window._rptSJ={t:parseFloat(_ac.smallJobSqm),f:parseFloat(_ac.smallJobFee)};setTimeout(function(){window._rptSJ=null;},2000);}
+            var _sjT=window._rptSJ.t, _sjF=window._rptSJ.f;
+            if(_sjF>0&&_sjT>0&&sqm>0&&sqm<_sjT){
+                var _lc2=_lc||job.lastCharges||{};
+                var _hasFee=(parseFloat(_lc2.otherChargeAmount)||0)>=_sjF || (_lc2.otherRows||[]).some(function(r){return r&&(r._autoSmallJob||/^Small Job Setup Fee/i.test(r.desc||''));});
+                if(!job._estFromCharges||!_hasFee){ _jv+=_sjF; job._estSmallJob=true; }
+            }
+        }catch(_se){}
+        return _jv;
+    }
+
     function buildReports() {
         // Debounce rapid clicks — 300ms cooldown is enough, no running lock needed
         if (buildReportsTimer) clearTimeout(buildReportsTimer);
@@ -22823,41 +22866,7 @@ const firebaseConfig = {
             const _ucDone  = pwPhaseDone(job, 'undercoat');  // undercoat already applied (or skipped — v1.16.477)
             const _tcDone  = pwPhaseDone(job, 'topcoat');    // topcoat already applied (or skipped)
             totalParts += parts;
-            // Estimate job value from items
-            var _jv=0;
-            // v1.16.460: priced exactly like the quote (matrix by profile + finish, Clear, glass doors)
-            (job.items||[]).forEach(function(it){
-                try { _jv += (calculateLinePrice(it).lineCost || 0); } catch(e) {}
-            });
-            // v1.16.446: if charges were applied (estimate/quote/invoice), use that saved total
-            // (ex-GST) so the value includes surcharges, delivery, courier and other charges,
-            // at the prices quoted at the time. Otherwise fall back to the base calculation.
-            job._estFromCharges=false;
-            try{
-                // v1.16.460: newest saved charges entry (by date) — lastCharges on an older
-                // copy of the job could still hold a previous estimate
-                var _lc=job.lastCharges||null;
-                (job.chargesHistory||[]).forEach(function(c){
-                    if(c && parseFloat(c.totalWithCharges)>0 && (!_lc || String(c.appliedAt||'') > String(_lc.appliedAt||''))) _lc=c;
-                });
-                var _tw=_lc?parseFloat(_lc.totalWithCharges):0;
-                if(_tw>0){
-                    var _g=parseFloat(_lc.gstRate); if(!(_g>=0&&_g<1)) _g=0.10;
-                    _jv=_tw/(1+_g);
-                    job._estFromCharges=true;
-                }
-            }catch(_ce){}
-            // v1.16.446: small job setup fee — the PDF adds it automatically for jobs under the
-            // threshold, but older saved totals (and jobs with no charges yet) don't include it
-            try{
-                if(!window._rptSJ){var _ac=(typeof loadAdditionalCharges==='function')?loadAdditionalCharges():{};window._rptSJ={t:parseFloat(_ac.smallJobSqm),f:parseFloat(_ac.smallJobFee)};setTimeout(function(){window._rptSJ=null;},2000);}
-                var _sjT=window._rptSJ.t, _sjF=window._rptSJ.f;
-                if(_sjF>0&&_sjT>0&&sqm>0&&sqm<_sjT){
-                    var _lc2=_lc||job.lastCharges||{};
-                    var _hasFee=(parseFloat(_lc2.otherChargeAmount)||0)>=_sjF || (_lc2.otherRows||[]).some(function(r){return r&&(r._autoSmallJob||/^Small Job Setup Fee/i.test(r.desc||''));});
-                    if(!job._estFromCharges||!_hasFee){ _jv+=_sjF; job._estSmallJob=true; }
-                }
-            }catch(_se){}
+            var _jv=pwJobEstValue(job, sqm); // v1.16.496: shared with the production printout
             job._estValue=_jv;
             totalValue += _jv;
 
@@ -24408,6 +24417,329 @@ const firebaseConfig = {
         }
     }
     window.pwReportToPDF = pwReportToPDF;
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // v1.16.496: Production printout — completed jobs per week (or month)
+    // A compact landscape PDF: one row per week with jobs, parts, area,
+    // average working days, estimated value and the clients / jobs.
+    // ═══════════════════════════════════════════════════════════════════════
+    function pwWkEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+    function pwWkHistory() {
+        try { return (JSON.parse(localStorage.getItem('jobHistory') || '[]') || []).filter(j => j && j.jobStatus !== 'quote' && j.jobStatus !== 'hold'); }
+        catch(e) { return []; }
+    }
+    function pwWkFirstDate() {
+        let first = null;
+        pwWkHistory().forEach(j => {
+            const r = pwJobReceivedOn(j), c = pwJobCompletedOn(j);
+            [r, c].forEach(d => { if (d && !isNaN(d) && d.getFullYear() > 2000 && (!first || d < first)) first = d; });
+        });
+        return first;
+    }
+    function pwWkMonday(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const wd = (x.getDay() + 6) % 7; x.setDate(x.getDate() - wd); return x; }
+    function pwWkKey(d, group) {
+        if (group === 'month') return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+        return pwLocalYMD(pwWkMonday(d));
+    }
+    function pwWkLabel(key, group) {
+        const p = key.split('-').map(Number);
+        if (group === 'month') return new Date(p[0], p[1] - 1, 1).toLocaleDateString('en-AU', { month: 'short', year: 'numeric' });
+        const s = new Date(p[0], p[1] - 1, p[2]), e = new Date(p[0], p[1] - 1, p[2] + 6);
+        const sm = s.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+        const em = e.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: '2-digit' });
+        return sm + ' – ' + em;
+    }
+    function pwWkAllKeys(from, to, group) {   // every week / month in the range, so empty ones can be shown
+        const keys = [];
+        if (group === 'month') {
+            let d = new Date(from.getFullYear(), from.getMonth(), 1);
+            while (d <= to && keys.length < 2000) { keys.push(pwWkKey(d, 'month')); d = new Date(d.getFullYear(), d.getMonth() + 1, 1); }
+        } else {
+            let d = pwWkMonday(from);
+            while (d <= to && keys.length < 5000) { keys.push(pwLocalYMD(d)); d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7); }
+        }
+        return keys;
+    }
+    function pwWkOpts() {
+        const v = id => (document.getElementById(id) || {}).value;
+        const ck = id => !!(document.getElementById(id) || {}).checked;
+        return {
+            from: pwYMDToLocal(v('pwWkFrom') || ''), toRaw: v('pwWkTo') || '',
+            group: v('pwWkGroup') || 'week', basis: v('pwWkBasis') || 'completed',
+            detail: v('pwWkDetail') || 'jobs', client: v('pwWkClient') || '',
+            search: (v('pwWkSearch') || '').trim().toLowerCase(), minSqm: parseFloat(v('pwWkMinSqm')) || 0,
+            empty: ck('pwWkEmpty')
+        };
+    }
+    // Pull the jobs + rows for the chosen options (shared by the preview line and the PDF)
+    function pwWkCollect(o) {
+        if (!o.from || isNaN(o.from)) return { error: 'Pick a From date' };
+        let to = pwYMDToLocal(o.toRaw || '');
+        if (!to || isNaN(to)) return { error: 'Pick a To date' };
+        to = new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59, 999);
+        if (o.from > to) return { error: 'The From date is after the To date' };
+        const minIn = o.minSqm > 0 ? (isImperial() ? o.minSqm / 10.7639 : o.minSqm) : 0;   // box is in the shop's units
+        const jobs = [];
+        pwWkHistory().forEach(j => {
+            const d = o.basis === 'received' ? pwJobReceivedOn(j) : pwJobCompletedOn(j);
+            if (!d || isNaN(d) || d < o.from || d > to) return;
+            if (o.client && (j.client || '') !== o.client) return;
+            const sqm = parseFloat(j.totalSqm) || (j.items || []).reduce((s, it) => s + (pwItemSqm(it) || 0), 0);
+            if (minIn > 0 && sqm < minIn) return;
+            if (o.search) {
+                const cols = (j.items || []).map(it => (it.color || '') + ' ' + (it.finish || '')).join(' ');
+                const hay = [j.client, j.jobName, j.jobNum, j.colors, j.color, cols].join(' ').toLowerCase();
+                if (hay.indexOf(o.search) < 0) return;
+            }
+            let days = null;
+            const c = pwJobCompletedOn(j), r = pwJobReceivedOn(j);
+            if (c && r && !isNaN(c) && !isNaN(r) && c >= r) { try { days = calculateWorkingDays(r, c); } catch(e) { days = null; } }
+            let val = 0; try { val = pwJobEstValue(j, sqm); } catch(e) { val = 0; }
+            jobs.push({ j, d, key: pwWkKey(d, o.group), sqm, parts: parseInt(j.totalParts) || (j.items || []).reduce((s, it) => s + (parseInt(it.qty) || 1), 0), days, val });
+        });
+        const map = {};
+        jobs.forEach(x => {
+            const g = map[x.key] || (map[x.key] = { key: x.key, jobs: [], parts: 0, sqm: 0, val: 0, daySum: 0, dayN: 0 });
+            g.jobs.push(x); g.parts += x.parts; g.sqm += x.sqm; g.val += x.val;
+            if (x.days != null && x.days >= 0) { g.daySum += x.days; g.dayN++; }
+        });
+        const keys = o.empty ? pwWkAllKeys(o.from, to, o.group) : Object.keys(map).sort();
+        const rows = keys.map(k => map[k] || { key: k, jobs: [], parts: 0, sqm: 0, val: 0, daySum: 0, dayN: 0 });
+        rows.forEach(g => g.jobs.sort((a, b) => a.d - b.d || String(a.j.jobNum).localeCompare(String(b.j.jobNum))));
+        const tot = jobs.reduce((t, x) => { t.parts += x.parts; t.sqm += x.sqm; t.val += x.val; if (x.days != null && x.days >= 0) { t.daySum += x.days; t.dayN++; } return t; }, { parts: 0, sqm: 0, val: 0, daySum: 0, dayN: 0 });
+        return { jobs, rows, tot, to, periods: o.empty ? rows.length : pwWkAllKeys(o.from, to, o.group).length };
+    }
+    function pwWkMoney(v) { return getCurrencySymbol() + Math.round(v || 0).toLocaleString('en-AU'); }
+    function pwWkArea(m2) { return pwAreaN(m2).toFixed(1); }
+    function pwWkPreview() {
+        const box = document.getElementById('pwWkPreview'); if (!box) return;
+        const o = pwWkOpts(), r = pwWkCollect(o);
+        if (r.error) { box.innerHTML = '<span style="color:#c62828; font-weight:700;">⚠️ ' + pwWkEsc(r.error) + '</span>'; return; }
+        const nonEmpty = r.rows.filter(g => g.jobs.length).length;
+        const lines = o.detail === 'jobs' ? r.rows.filter(g => g.jobs.length).length * 1.3 + r.jobs.length : o.detail === 'names' ? r.rows.length + Math.ceil(r.jobs.length / 4) : r.rows.length;
+        const pages = Math.max(1, Math.ceil(lines / (o.detail === 'jobs' ? 42 : 30)));
+        const unit = o.group === 'month' ? 'month' : 'week';
+        box.innerHTML = '<b>' + r.jobs.length + '</b> job' + (r.jobs.length === 1 ? '' : 's') + ' in <b>' + nonEmpty + '</b> ' + unit + (nonEmpty === 1 ? '' : 's') +
+            ' · ' + pwWkArea(r.tot.sqm) + ' ' + getAreaLabel() + ' · ' + pwWkMoney(r.tot.val) +
+            '<br><span style="color:#888;">About ' + pages + ' page' + (pages === 1 ? '' : 's') + (pages > 12 ? ' — try "Totals only" or group by month for fewer' : '') + '</span>';
+    }
+    function pwWkQuick(kind) {
+        const f = document.getElementById('pwWkFrom'), t = document.getElementById('pwWkTo'); if (!f || !t) return;
+        const now = new Date(); let from = null, to = now;
+        if (kind === 'all') from = pwWkFirstDate() || new Date(now.getFullYear(), 0, 1);
+        else if (kind === 'year') from = new Date(now.getFullYear(), 0, 1);
+        else if (kind === '12m') { from = new Date(now); from.setFullYear(from.getFullYear() - 1); from.setDate(from.getDate() + 1); }
+        else if (kind === 'fy') {   // last full financial year (July–June)
+            const y = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
+            from = new Date(y - 1, 6, 1); to = new Date(y, 5, 30);
+        } else if (kind === 'fytd') {
+            const y = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
+            from = new Date(y, 6, 1);
+        }
+        f.value = pwLocalYMD(from); t.value = pwLocalYMD(to);
+        pwWkPreview();
+    }
+    function pwOpenWeeklyReport() {
+        if (typeof canUseReports === 'function' && !canUseReports()) { try { showUpgradePrompt('pro'); } catch(e) {} return; }
+        const old = document.getElementById('pwWkModal'); if (old) old.remove();
+        const clients = [...new Set(pwWkHistory().map(j => j.client || '').filter(Boolean))].sort((a, b) => a.localeCompare(b));
+        const first = pwWkFirstDate(), now = new Date();
+        const lbl = 'display:block; font-size:10px; font-weight:900; color:#888; text-transform:uppercase; letter-spacing:.4px; margin:0 0 3px;';
+        const inp = 'width:100%; box-sizing:border-box; padding:8px; border:1px solid #444; border-radius:6px; background:#111; color:#fff; font-size:14px;';
+        const qb = 'padding:6px 9px; border:1px solid #555; border-radius:14px; background:transparent; color:#ddd; font-size:11px; font-weight:700; cursor:pointer;';
+        const m = document.createElement('div');
+        m.id = 'pwWkModal';
+        m.style.cssText = 'position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.72); display:flex; align-items:flex-start; justify-content:center; padding:16px; overflow-y:auto;';
+        m.innerHTML = `
+          <div style="background:#1c1c1e; color:#fff; border:1px solid #333; border-radius:12px; width:100%; max-width:520px; padding:16px; margin:auto 0; font-family:-apple-system,Segoe UI,sans-serif;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <div style="font-size:17px; font-weight:900; color:#d4af37;">🖨 Production printout</div>
+              <button onclick="document.getElementById('pwWkModal').remove()" aria-label="Close" style="background:none; border:none; color:#aaa; font-size:22px; cursor:pointer; line-height:1;">×</button>
+            </div>
+            <div style="font-size:12px; color:#999; margin-bottom:12px;">Jobs per week: parts, ${getAreaLabel()}, days to complete, estimated value and the clients &amp; jobs. Prints landscape, small and tight.</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+              <button style="${qb} border-color:#d4af37; color:#d4af37;" onclick="pwWkQuick('all')">Since the shop opened</button>
+              <button style="${qb}" onclick="pwWkQuick('year')">This year</button>
+              <button style="${qb}" onclick="pwWkQuick('12m')">Last 12 months</button>
+              <button style="${qb}" onclick="pwWkQuick('fytd')">Financial year to date</button>
+              <button style="${qb}" onclick="pwWkQuick('fy')">Last financial year</button>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div><label style="${lbl}" for="pwWkFrom">From</label><input id="pwWkFrom" type="date" style="${inp}" value="${pwLocalYMD(first || new Date(now.getFullYear(), 0, 1))}"></div>
+              <div><label style="${lbl}" for="pwWkTo">To</label><input id="pwWkTo" type="date" style="${inp}" value="${pwLocalYMD(now)}"></div>
+              <div><label style="${lbl}" for="pwWkGroup">Group by</label><select id="pwWkGroup" style="${inp}"><option value="week">Week (Mon–Sun)</option><option value="month">Month</option></select></div>
+              <div><label style="${lbl}" for="pwWkBasis">Count jobs by</label><select id="pwWkBasis" style="${inp}"><option value="completed">Date completed</option><option value="received">Date received (incl. open jobs)</option></select></div>
+              <div style="grid-column:1 / -1;"><label style="${lbl}" for="pwWkDetail">Detail</label><select id="pwWkDetail" style="${inp}">
+                <option value="jobs">Every job, same columns as Job Breakdown (recommended)</option>
+                <option value="names">Week totals + client &amp; job names (shorter)</option>
+                <option value="totals">Week totals only (fewest pages)</option></select></div>
+              <div><label style="${lbl}" for="pwWkClient">Client</label><select id="pwWkClient" style="${inp}"><option value="">All clients</option>${clients.map(c => `<option value="${pwWkEsc(c)}">${pwWkEsc(c)}</option>`).join('')}</select></div>
+              <div><label style="${lbl}" for="pwWkMinSqm">Min job size (${getAreaLabel()})</label><input id="pwWkMinSqm" type="number" min="0" step="0.5" inputmode="decimal" placeholder="Any" style="${inp}"></div>
+              <div style="grid-column:1 / -1;"><label style="${lbl}" for="pwWkSearch">Search (job, client, colour, job #)</label><input id="pwWkSearch" type="text" placeholder="e.g. Alabaster, Smith, kitchen" style="${inp}"></div>
+            </div>
+            <label style="display:flex; align-items:center; gap:8px; margin:12px 0 4px; font-size:13px; color:#ddd; cursor:pointer;"><input id="pwWkEmpty" type="checkbox" style="width:18px; height:18px;"> Show weeks with no jobs</label>
+            <div id="pwWkPreview" style="font-size:12px; color:#ddd; background:#111; border:1px solid #333; border-radius:8px; padding:9px 10px; margin:10px 0 12px; line-height:1.5;"></div>
+            <button id="pwWkGo" onclick="pwWeeklyReportPDF()" style="width:100%; padding:12px; border:none; border-radius:8px; background:#d4af37; color:#000; font-weight:900; font-size:15px; cursor:pointer;">🖨 Make the printout</button>
+            <div style="font-size:10px; color:#777; margin-top:8px; line-height:1.4;">Est. value is ex ${pwWkEsc(getTaxLabel())}, worked out the same way as the Reports tab (saved quote/invoice totals where there are some). Days = working days from received to completed, not counting shop closures.</div>
+          </div>`;
+        document.body.appendChild(m);
+        m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+        m.querySelectorAll('input, select').forEach(el => { el.addEventListener('change', pwWkPreview); el.addEventListener('input', pwWkPreview); });
+        pwWkPreview();
+    }
+    async function pwWeeklyReportPDF() {
+        const o = pwWkOpts(), r = pwWkCollect(o);
+        if (r.error) { notify('⚠️ ' + r.error); return; }
+        if (!r.jobs.length) { notify('No jobs match those filters'); return; }
+        if (!window.jspdf || !window.jspdf.jsPDF) { notify('⏳ PDF tools still loading — try again in a moment'); return; }
+        const btn = document.getElementById('pwWkGo'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Making the PDF…'; }
+        try {
+            const paper = (typeof pwPaper === 'function' ? pwPaper() : 'a4') === 'letter' ? 'letter' : 'a4';
+            const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: paper });
+            const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 10;
+            const area = getAreaLabel(), unitWord = o.group === 'month' ? 'Month' : 'Week';
+            const fmtD = d => d.toLocaleDateString('en-AU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+            const shop = (typeof pwShopName === 'function' && pwShopName() !== 'We') ? pwShopName() : 'PaintWorkz Pro';
+            const fmtS = d => d ? d.toLocaleDateString('en-AU', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '';
+            const jobsMode = o.detail === 'jobs';
+            // Every job: same columns as the Reports tab's Job Breakdown. Otherwise: one line per week.
+            const cols = jobsMode ? [
+                { k: 'num', t: 'Job #', w: 14, a: 'left' }, { k: 'client', t: 'Client', w: 0.22, a: 'left', wrap: true },
+                { k: 'name', t: 'Job name', w: 0.26, a: 'left', wrap: true }, { k: 'colour', t: 'Colour', w: 0.2, a: 'left', wrap: true },
+                { k: 'finish', t: 'Finish', w: 16, a: 'left' }, { k: 'parts', t: 'Parts', w: 11, a: 'right' },
+                { k: 'sqm', t: area, w: 13, a: 'right' }, { k: 'val', t: 'Est. value', w: 19, a: 'right' },
+                { k: 'rec', t: 'Received', w: 15, a: 'right' }, { k: 'closed', t: 'Closed', w: 15, a: 'right' }, { k: 'days', t: 'Days', w: 10, a: 'right' }
+            ] : [
+                { k: 'label', t: unitWord, w: 34, a: 'left' }, { k: 'jobs', t: 'Jobs', w: 12, a: 'right' },
+                { k: 'parts', t: 'Parts', w: 14, a: 'right' }, { k: 'sqm', t: area, w: 16, a: 'right' },
+                { k: 'days', t: 'Avg days', w: 15, a: 'right' }, { k: 'val', t: 'Est. value', w: 22, a: 'right' },
+                { k: 'names', t: o.detail === 'totals' ? '' : 'Clients & jobs', w: 1, a: 'left', wrap: true }
+            ];
+            const fixedW = cols.filter(c => c.w >= 2).reduce((s2, c) => s2 + c.w, 0);
+            const fracW = cols.filter(c => c.w < 2).reduce((s2, c) => s2 + c.w, 0);
+            cols.forEach(c => { if (c.w < 2) c.w = (W - 2 * M - fixedW) * c.w / fracW; });
+            let y = 0, page = 0;
+            const lineH = 3.3;
+            const header = () => {
+                page++;
+                if (page > 1) doc.addPage();
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(20);
+                doc.text((o.basis === 'completed' ? 'Completed jobs per ' : 'Jobs received per ') + unitWord.toLowerCase(), M, M + 4);
+                doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90);
+                const f = [shop, fmtD(o.from) + ' to ' + fmtD(r.to)];
+                if (o.client) f.push('Client: ' + o.client);
+                if (o.search) f.push('Search: "' + o.search + '"');
+                if (o.minSqm > 0) f.push('Jobs ' + o.minSqm + ' ' + area + '+');
+                doc.text(f.join('  ·  '), M, M + 9);
+                doc.text('Printed ' + fmtD(new Date()) + '  ·  Page ' + page, W - M, M + 9, { align: 'right' });
+                y = M + 14;
+                if (page === 1) {   // summary strip
+                    const avgDays = r.tot.dayN ? (r.tot.daySum / r.tot.dayN) : null;
+                    const periods = Math.max(1, r.periods);
+                    const busiest = r.rows.reduce((bb, g) => (!bb || g.sqm > bb.sqm) ? g : bb, null);
+                    const boxes = [
+                        ['Jobs', String(r.jobs.length)], ['Parts', r.tot.parts.toLocaleString('en-AU')],
+                        [area, pwWkArea(r.tot.sqm)], ['Est. value', pwWkMoney(r.tot.val)],
+                        ['Avg days to complete', avgDays == null ? '—' : avgDays.toFixed(1)],
+                        ['Avg per ' + unitWord.toLowerCase(), pwWkArea(r.tot.sqm / periods) + ' ' + area + ' · ' + pwWkMoney(r.tot.val / periods)],
+                        ['Busiest ' + unitWord.toLowerCase(), busiest && busiest.jobs.length ? pwWkLabel(busiest.key, o.group) + ' (' + pwWkArea(busiest.sqm) + ' ' + area + ')' : '—']
+                    ];
+                    const bw = (W - 2 * M) / boxes.length;
+                    boxes.forEach((bx, i) => {
+                        const x = M + i * bw;
+                        doc.setDrawColor(210); doc.setFillColor(248, 246, 238); doc.roundedRect(x + 0.6, y, bw - 1.2, 12, 1.5, 1.5, 'FD');
+                        doc.setFontSize(6.5); doc.setTextColor(120); doc.text(bx[0].toUpperCase(), x + 2.5, y + 4);
+                        doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(25);
+                        doc.text(doc.splitTextToSize(bx[1], bw - 5)[0], x + 2.5, y + 9.2);
+                        doc.setFont('helvetica', 'normal');
+                    });
+                    y += 16;
+                }
+                doc.setFillColor(28, 28, 30); doc.rect(M, y, W - 2 * M, 6, 'F');
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(7.3); doc.setTextColor(212, 175, 55);
+                let x = M;
+                cols.forEach(c => { doc.text(c.t, c.a === 'right' ? x + c.w - 1.2 : x + 1.2, y + 4.1, { align: c.a }); x += c.w; });
+                doc.setFont('helvetica', 'normal'); doc.setTextColor(25);
+                y += 7.2;
+            };
+            // one table row; wrap columns can run onto more lines
+            const drawRow = (cells, opt) => {
+                opt = opt || {};
+                const fs = opt.fs || 7.2;
+                doc.setFontSize(fs);
+                const lines = cols.map(c => {
+                    const v = cells[c.k]; if (v == null || v === '') return [''];
+                    return c.wrap ? doc.splitTextToSize(String(v), c.w - 2.4) : [String(v)];
+                });
+                const n = Math.max(1, ...lines.map(l => l.length));
+                const h = n * lineH + 1.3;
+                if (y + h > H - M - 3) header();
+                if (opt.fill) { doc.setFillColor(opt.fill[0], opt.fill[1], opt.fill[2]); doc.rect(M, y - 0.3, W - 2 * M, h, 'F'); }
+                const col = opt.color || [25, 25, 25];
+                doc.setTextColor(col[0], col[1], col[2]); doc.setFont('helvetica', opt.bold ? 'bold' : 'normal');
+                let x = M;
+                cols.forEach((c, i) => { doc.text(lines[i], c.a === 'right' ? x + c.w - 1.2 : x + 1.2, y + 2.6, { align: c.a }); x += c.w; });
+                y += h;
+                doc.setDrawColor(230); doc.line(M, y - 0.3, W - M, y - 0.3);
+            };
+            // a full-width band (week heading in "every job" mode)
+            const drawBand = (text, opt) => {
+                opt = opt || {};
+                const h = 5.2;
+                if (y + h + lineH * 2 > H - M - 3) header();
+                doc.setFillColor(opt.fill[0], opt.fill[1], opt.fill[2]); doc.rect(M, y - 0.2, W - 2 * M, h, 'F');
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(7.6); doc.setTextColor(25);
+                doc.text(text, M + 1.2, y + 3.4);
+                y += h + 0.6;
+            };
+            header();
+            const jobName = x => { const j = x.j; return ([j.client, j.jobName].filter(Boolean).join(' – ') || 'Job') + (j.jobNum ? ' #' + j.jobNum : ''); };
+            const uniq = arr => [...new Set(arr.filter(Boolean).map(v => String(v).trim()).filter(Boolean))];
+            const colourOf = j => uniq((j.items || []).map(it => it.color)).join(', ') || j.colors || j.color || '';
+            const finishOf = j => uniq((j.items || []).map(it => it.finish)).join(', ') || j.finish || '';
+            r.rows.forEach((g, gi) => {
+                const avg = g.dayN ? (g.daySum / g.dayN).toFixed(1) : (g.jobs.length ? '—' : '');
+                if (jobsMode) {
+                    if (!g.jobs.length) { drawBand(pwWkLabel(g.key, o.group) + '   —   no jobs', { fill: [244, 244, 244] }); return; }
+                    drawBand(pwWkLabel(g.key, o.group) + '     ' + g.jobs.length + ' job' + (g.jobs.length === 1 ? '' : 's') + '  ·  ' +
+                        g.parts.toLocaleString('en-AU') + ' parts  ·  ' + pwWkArea(g.sqm) + ' ' + area + '  ·  ' + pwWkMoney(g.val) + '  ·  avg ' + avg + ' days',
+                        { fill: [236, 228, 200] });
+                    g.jobs.forEach((x, xi) => drawRow({
+                        num: x.j.jobNum || '', client: x.j.client || '', name: x.j.jobName || '', colour: colourOf(x.j), finish: finishOf(x.j),
+                        parts: x.parts.toLocaleString('en-AU'), sqm: pwWkArea(x.sqm), val: pwWkMoney(x.val),
+                        rec: fmtS(pwJobReceivedOn(x.j)), closed: fmtS(pwJobCompletedOn(x.j)), days: x.days == null ? '—' : String(x.days)
+                    }, { fill: xi % 2 ? [250, 250, 250] : null }));
+                } else {
+                    drawRow({
+                        label: pwWkLabel(g.key, o.group), jobs: g.jobs.length || '', parts: g.jobs.length ? g.parts.toLocaleString('en-AU') : '',
+                        sqm: g.jobs.length ? pwWkArea(g.sqm) : '', days: avg, val: g.jobs.length ? pwWkMoney(g.val) : '',
+                        names: o.detail === 'names' ? g.jobs.map(jobName).join('  ·  ') : ''
+                    }, { fill: gi % 2 ? [250, 250, 250] : null, color: g.jobs.length ? [25, 25, 25] : [160, 160, 160] });
+                }
+            });
+            // grand total
+            const tAvg = r.tot.dayN ? (r.tot.daySum / r.tot.dayN).toFixed(1) : '—';
+            if (jobsMode) drawBand('TOTAL     ' + r.jobs.length + ' jobs  ·  ' + r.tot.parts.toLocaleString('en-AU') + ' parts  ·  ' + pwWkArea(r.tot.sqm) + ' ' + area + '  ·  ' + pwWkMoney(r.tot.val) + '  ·  avg ' + tAvg + ' days', { fill: [222, 206, 150] });
+            else drawRow({ label: 'TOTAL', jobs: r.jobs.length, parts: r.tot.parts.toLocaleString('en-AU'), sqm: pwWkArea(r.tot.sqm), days: tAvg, val: pwWkMoney(r.tot.val), names: '' }, { bold: true, fill: [232, 222, 190] });
+            doc.setFontSize(6.5); doc.setTextColor(130);
+            const foot = 'Est. value ex ' + getTaxLabel() + ' (saved quote/invoice totals where there are some, otherwise priced from the parts). Avg days = working days received → completed, not counting shop closures. Quotes and on-hold jobs are left out.';
+            if (y + 8 > H - M) header();
+            doc.text(doc.splitTextToSize(foot, W - 2 * M), M, y + 4);
+            const name = 'production-' + o.group + 'ly-' + pwLocalYMD(o.from) + '-to-' + pwLocalYMD(r.to) + '.pdf';
+            const md = document.getElementById('pwWkModal'); if (md) md.remove();
+            showPDFPreview(doc.output('datauristring'), name, '🖨 Production printout');
+        } catch(e) {
+            console.error('weekly report', e);
+            notify('⚠️ Could not make the printout: ' + (e && e.message ? e.message : e));
+            try { if (typeof window.pwReportError === 'function') window.pwReportError('weekly-report', e && e.message ? e.message : String(e)); } catch(_) {}
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '🖨 Make the printout'; }
+        }
+    }
+    window.pwOpenWeeklyReport = pwOpenWeeklyReport;
+    window.pwWeeklyReportPDF = pwWeeklyReportPDF;
+    window.pwWkQuick = pwWkQuick;
+    window.pwWkPreview = pwWkPreview;
 
     function printReports() {
         const area = document.getElementById('reportsPrintArea');
