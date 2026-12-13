@@ -64,7 +64,6 @@ PaintWorkz Pro handles the full spray shop workflow from measurement through to 
 | `sw.js` | Service worker (offline support) |
 | `.github/workflows/` | GitHub Actions deploy pipeline |
 | `CNAME` | Custom domain config |
-| `netlify.toml`, `netlify/functions/paddle-webhook.js`, `package.json` | Old Netlify payment webhook — no longer used (replaced by the Cloudflare Worker) |
 
 ---
 
