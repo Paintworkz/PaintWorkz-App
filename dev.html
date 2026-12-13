@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.501-dev'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.502-dev'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -693,7 +693,8 @@ window.pwToday = pwToday;
         /* ── App Store build — hide all Paddle/pricing elements ─── */
         body.app-store-build .upgrade-btn,
         body.app-store-build #freePlanBanner,
-        body.app-store-build .paddle-btn { display:none !important; }
+        body.app-store-build .paddle-btn,
+        body.app-store-build #pwManageSubBtn { display:none !important; }
 
         /* ── Help Tooltips ───────────────────────────────────────── */
         .pw-help { display:inline-flex; width:16px; height:16px; background:#2196f3; color:#fff; border-radius:50%; font-size:9px; font-weight:900; align-items:center; justify-content:center; cursor:help; flex-shrink:0; position:relative; vertical-align:middle; margin-left:4px; user-select:none; }
@@ -1711,7 +1712,7 @@ window.getTooltipKey = getTooltipKey;
 </script>
 </head>
 <body>
-<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.501 · LIVE DATA 🚧</div>
+<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.502 · LIVE DATA 🚧</div>
 
 <!-- COPYRIGHT NOTICE -->
 <div id="copyrightBanner" style="display:none;">
@@ -3244,7 +3245,7 @@ const firebaseConfig = {
     <div style="display:flex; gap:8px; align-items:center;">
         <div id="freePlanHeaderBadge" style="display:none; flex-direction:column; align-items:flex-end; gap:1px;">
             <span id="freePlanHeaderText" style="font-size:9px; color:#d4af37; font-weight:900; white-space:nowrap;"></span>
-            <button onclick="pwOpenPricing()" style="background:#d4af37;color:#000;border:none;padding:1px 8px;border-radius:4px;font-weight:900;font-size:9px;cursor:pointer;white-space:nowrap;">Upgrade</button>
+            <button onclick="pwOpenPricing()" class="upgrade-btn" style="background:#d4af37;color:#000;border:none;padding:1px 8px;border-radius:4px;font-weight:900;font-size:9px;cursor:pointer;white-space:nowrap;">Upgrade</button>
         </div>
         <div id="goBackBtn" class="icon-btn" onclick="goBackJob()" style="display:none;" title="Exit without saving if no changes made">← Back</div>
         <div class="icon-btn" onclick="if(Date.now()-(window._pwModalClosedAt||0)<700)return;saveJob()">💾</div>
@@ -3959,7 +3960,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.501</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.502</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5010,7 +5011,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.501</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.502</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -5413,6 +5414,78 @@ const firebaseConfig = {
     })();
     window.isAppStoreBuild = isAppStoreBuild;
 
+    // v1.16.502: iPhone app (Capacitor wrapper in mobile/, same method as TradeWorkz).
+    // The in-app browser has no Web Share, ignores downloads and can't print, so files go to the
+    // phone's own share sheet (Print, Save to Files, Mail, AirDrop). In a normal browser or a
+    // home-screen install PWNative.on() is false and NOTHING below changes anything.
+    window.PWNative = {
+        on: function() { try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch(e) { return false; } },
+        plugin: function(n) {
+            if (!this.on()) return null;
+            if (this['_' + n]) return this['_' + n];
+            var p = null;
+            try { p = window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin(n) : null; } catch(e) {}
+            if (!p) { try { p = (window.Capacitor.Plugins && window.Capacitor.Plugins[n]) || null; } catch(e) {} }
+            return p ? (this['_' + n] = p) : null;
+        },
+        canShare: function() { return this.on() && !!this.plugin('Share') && !!this.plugin('Filesystem'); },
+        b64: function(blob) {
+            return new Promise(function(res, rej) { var r = new FileReader(); r.onload = function() { res(String(r.result).split(',')[1]); }; r.onerror = function() { rej(r.error); }; r.readAsDataURL(blob); });
+        },
+        share: async function(data) {
+            data = data || {};
+            var sh = this.plugin('Share'), fsp = this.plugin('Filesystem'), files = [];
+            var list = data.files || [];
+            for (var i = 0; i < list.length; i++) {
+                var f = list[i];
+                var w = await fsp.writeFile({ path: String(f.name || 'file').replace(/[^\w.\- ]+/g, '_'), data: await this.b64(f), directory: 'CACHE' });
+                files.push(w.uri);
+            }
+            try {
+                await sh.share({ title: data.title || undefined, text: data.text || undefined, url: data.url || undefined, files: files.length ? files : undefined, dialogTitle: data.title || 'Send' });
+            } catch(e) {
+                if (/cancel/i.test(String((e && e.message) || e))) { var a = new Error('Share cancelled'); a.name = 'AbortError'; throw a; }
+                throw e;
+            }
+        },
+        shareBlob: function(blob, name) {
+            var file = new File([blob], name || 'PaintWorkz_File', { type: blob.type || 'application/octet-stream' });
+            return this.share({ files: [file], title: String(name || '').replace(/\.[a-z0-9]+$/i, '') }).catch(function(e) {
+                if (!e || e.name !== 'AbortError') { console.error('[PWNative] share failed', e); try { notify('Could not open the share sheet — please try again'); } catch(x) {} }
+            });
+        },
+        install: function() {
+            if (this._installed || !this.canShare()) return;
+            this._installed = true;
+            var self = this;
+            try {
+                Object.defineProperty(navigator, 'share', { configurable: true, value: function(d) { return self.share(d); } });
+                Object.defineProperty(navigator, 'canShare', { configurable: true, value: function() { return true; } });
+            } catch(e) { console.error('[PWNative] share hook', e); }
+            // File downloads (backups, CSV template, PDFs) -> share sheet
+            var origClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function() {
+                var h = String(this.href || '');
+                if (this.download && /^(blob:|data:)/i.test(h)) {
+                    var nm = this.download;
+                    fetch(h).then(function(r) { return r.blob(); }).then(function(b) { self.shareBlob(b, nm); })
+                        .catch(function(e) { console.error('[PWNative] download', e); try { notify('Could not save the file — please try again'); } catch(x) {} });
+                    return;
+                }
+                return origClick.apply(this, arguments);
+            };
+            // jsPDF doc.save() -> share sheet
+            var tries = 0;
+            (function hookPdf() {
+                var J = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+                if (J && J.API) { J.API.save = function(n) { self.shareBlob(this.output('blob'), n || 'PaintWorkz_Document.pdf'); return this; }; return; }
+                if (tries++ < 120) setTimeout(hookPdf, 500);
+            })();
+        }
+    };
+    try { window.PWNative.install(); } catch(e) { console.error('[PWNative] install', e); }
+    document.addEventListener('DOMContentLoaded', function() { try { window.PWNative.install(); } catch(e) {} });
+
     const PADDLE_TOKEN   = 'live_13320be4d57f88a60d7817d2654';
     const PADDLE_SOLO_ID = 'pri_01kk8wzrkz9qwrrs98nsp1yegx';
     const PADDLE_PRO_ID  = 'pri_01kk8x2cqt2983dm2fz9rcekmx';
@@ -5443,7 +5516,7 @@ const firebaseConfig = {
         // v1.16.467: staff logins can't buy a plan (it would go on the staff login, not the shop)
         if (window.staffMode || window.isStaffAccount) { alert('Only the shop owner can change the subscription.\n\nAsk the owner to upgrade from their own login.'); return; }
         if (window.isAppStoreBuild) {
-            notify('To subscribe, visit paintworkzpro.com on your browser');
+            notify('Plan changes aren\'t available in the iPhone app yet');
             return;
         }
         if (typeof Paddle === 'undefined') {
@@ -5642,6 +5715,7 @@ const firebaseConfig = {
             : feature === 'solo'
             ? 'This feature requires a\n\n     Solo Plan     ' + pwPlanInfo().solo + '/mo'
             : 'This feature requires a\n\n    Pro Plan     ' + pwPlanInfo().pro + '/mo';
+        if (window.isAppStoreBuild) { alert(feature === 'job-limit' ? 'You\'ve used all ' + FREE_JOB_LIMIT + ' free jobs.' : (feature === 'solo' ? 'This feature needs a Solo plan.' : 'This feature needs a Pro plan.')); return; }
         if (confirm(msg + '\n\nOpen pricing page now?')) {
             pwOpenPricing();
         }
@@ -7522,7 +7596,7 @@ const firebaseConfig = {
     }
     window.pwPaper = pwPaper; window.pwLetterize = pwLetterize; window.pwLabelSheet = pwLabelSheet; window.pwApplyPaperUI = pwApplyPaperUI;
 
-    function pwOpenPricing() { window.open('https://paintworkzpro.com.au' + pwPlanInfo().site + '#pricing', '_blank'); }
+    function pwOpenPricing() { if (window.isAppStoreBuild) return; window.open('https://paintworkzpro.com.au' + pwPlanInfo().site + '#pricing', '_blank'); }
     window.pwPlanInfo = pwPlanInfo; window.pwApplyPlanPrices = pwApplyPlanPrices; window.pwOpenPricing = pwOpenPricing;
     try { pwApplyPlanPrices(); } catch(e) {}
 
@@ -27242,6 +27316,10 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
 
     function printCurrentPDF() {
         if (!currentPDFData) { alert('No PDF to print'); return; }
+        if (window.PWNative && window.PWNative.canShare()) { // v1.16.502: iPhone app can't print from a frame
+            const nb = pwCurrentPdfBlob();
+            if (nb) { window.PWNative.shareBlob(nb, pwPdfName(currentPDFFilename || window._currentPdfFilename)); return; }
+        }
         try {
             // Build blob URL (handle both blob: and data: URIs)
             let blobUrl;
@@ -36079,7 +36157,7 @@ window.endTour = endTour;
     var KEY = 'pw_install_dismissed';
     var deferred = null, shown = false;
     function isStandalone() {
-        try { return window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || window.navigator.standalone === true; } catch(e) { return false; }
+        try { if (window.PWNative && window.PWNative.on()) return true; return window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || window.navigator.standalone === true; } catch(e) { return false; }
     }
     function dismissed() { try { return !!localStorage.getItem(KEY); } catch(e) { return true; } }
     function isIOS() {
