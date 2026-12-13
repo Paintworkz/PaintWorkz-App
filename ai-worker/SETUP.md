@@ -24,3 +24,21 @@ The Claude API key and the AI instructions live here, never in the app.
 
 ## Tests
 `node test-worker.mjs` (fakes Google, Firestore and Claude; no key needed).
+
+## iPhone app payments (Apple) — added 14 Dec 2026
+The iPhone app sells Solo and Pro through Apple; this worker checks every purchase with Apple and sets
+the plan in Firestore (`users/{uid}.plan`, `planSource: apple`). Website (Paddle) plans are never touched.
+
+paintworkz-ai → **Settings → Variables and secrets**, add:
+- Secret `APPLE_IAP_KEY` = the In-App Purchase key's .p8 text (App Store Connect → Users and Access → Integrations → **In-App Purchase**)
+- `APPLE_IAP_KEY_ID` = that key's ID
+- `APPLE_ISSUER_ID` = `4f028787-11a8-4742-9f4d-927b3bd6e253`
+- `APPLE_BUNDLE_ID` = `au.com.paintworkzpro.app` (optional, that's the default)
+- Secret `FIREBASE_PRIVATE_KEY` and `FIREBASE_CLIENT_EMAIL` = the same service account values as the `paddle-webhook` worker
+
+App Store Connect → PaintWorkz Pro → App Information → **App Store Server Notifications** (Production and Sandbox):
+`https://paintworkz-ai.cjbed.workers.dev/v1/apple/notify`, Version 2.
+
+Check: `https://paintworkz-ai.cjbed.workers.dev/v1/health` → `"apple":true`.
+Products: `au.com.paintworkzpro.app.solo.monthly` (A$59.99) and `au.com.paintworkzpro.app.pro.monthly` (A$119.99), one subscription group.
+Tests: `node test-apple.mjs` (fake Apple/Google/Firestore, no keys needed).
