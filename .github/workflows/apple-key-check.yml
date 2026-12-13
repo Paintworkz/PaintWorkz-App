@@ -1,0 +1,36 @@
+# Checks the App Store Connect API key secrets against Apple on a cheap Linux runner (no Mac minutes).
+# Run by hand: Actions → Check Apple key → Run workflow. Never prints the secret values.
+name: Check Apple key
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Check key with Apple
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          node - <<'JS'
+          const crypto = require('crypto');
+          const raw = { id: process.env.ASC_KEY_ID || '', iss: process.env.ASC_ISSUER_ID || '', team: process.env.APPLE_TEAM_ID || '', p8: process.env.ASC_KEY_P8 || '' };
+          const ws = s => s !== s.trim() ? 'HAS EXTRA SPACES/LINE BREAKS at start or end' : 'clean';
+          console.log('ASC_KEY_ID    length', raw.id.length, '(should be 10)', ws(raw.id), /^[A-Z0-9]{10}$/.test(raw.id.trim()) ? 'format OK' : 'FORMAT WRONG');
+          console.log('ASC_ISSUER_ID length', raw.iss.length, '(should be 36)', ws(raw.iss), /^[0-9a-f-]{36}$/.test(raw.iss.trim()) ? 'format OK' : 'FORMAT WRONG');
+          console.log('APPLE_TEAM_ID length', raw.team.length, '(should be 10)', ws(raw.team), /^[A-Z0-9]{10}$/.test(raw.team.trim()) ? 'format OK' : 'FORMAT WRONG');
+          console.log('ASC_KEY_P8    has BEGIN line:', raw.p8.includes('-----BEGIN PRIVATE KEY-----'), ' has END line:', raw.p8.includes('-----END PRIVATE KEY-----'), ' lines:', raw.p8.trim().split(/\r?\n/).length);
+          let key;
+          try { key = crypto.createPrivateKey(raw.p8.trim()); console.log('ASC_KEY_P8    readable key: yes'); }
+          catch (e) { console.log('ASC_KEY_P8    readable key: NO —', e.message); process.exit(1); }
+          const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url'), now = Math.floor(Date.now() / 1000);
+          const head = b64({ alg: 'ES256', kid: raw.id.trim(), typ: 'JWT' }), body = b64({ iss: raw.iss.trim(), iat: now, exp: now + 600, aud: 'appstoreconnect-v1' });
+          const sig = crypto.sign('sha256', Buffer.from(head + '.' + body), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+          fetch('https://api.appstoreconnect.apple.com/v1/apps?fields[apps]=name,bundleId', { headers: { Authorization: 'Bearer ' + head + '.' + body + '.' + sig } })
+            .then(async r => { const t = await r.text(); console.log('Apple says HTTP', r.status);
+              if (r.ok) { for (const a of JSON.parse(t).data) console.log('  app:', a.attributes.name, a.attributes.bundleId); console.log('KEY WORKS'); }
+              else { console.log(t.slice(0, 400)); console.log('KEY REJECTED: Key ID, Issuer ID and .p8 do not match each other'); process.exit(1); } });
+          JS
