@@ -8,6 +8,17 @@
 //   GET  /v1/health      → is it set up? (no login)
 //   POST /v1/scan-parts  → { shopUid, file: { mediaType, data(base64) }, units?, profiles? }
 //                          → { ok, units, client, job, parts:[…], notes:[…], scansLeft }
+//   POST /v1/apple/verify  → iPhone app: { transactionIds:[…] } checks the purchase WITH APPLE, then sets the plan
+//   POST /v1/apple/refresh → iPhone app: re-checks the shop's Apple plan with Apple (renewed / ended)
+//   POST /v1/apple/notify  → App Store Server Notifications V2 (renewals, cancels, refunds; no login, re-checked with Apple)
+//
+// Apple payments (iPhone app only; website sign-ups stay on Paddle). Extra settings:
+//   Secret  APPLE_IAP_KEY          the In-App Purchase key's .p8 text (App Store Connect → Users and Access → Integrations → In-App Purchase)
+//   Vars    APPLE_IAP_KEY_ID       that key's ID
+//           APPLE_ISSUER_ID        Issuer ID (same page)
+//           APPLE_BUNDLE_ID        au.com.paintworkzpro.app (default)
+//   Secret  FIREBASE_PRIVATE_KEY   service account key (same values as the paddle-webhook worker)
+//   Vars    FIREBASE_CLIENT_EMAIL  service account email
 //
 // Who can scan (checked here, not in the app):
 //   - the owner login (OWNER_EMAIL)
@@ -26,7 +37,7 @@
 //           MODEL               claude-sonnet-5-5 (optional)
 // KV binding (optional but recommended so limits hold across Cloudflare's servers): KV
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 
@@ -37,10 +48,13 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     try {
       if (req.method === 'GET' && url.pathname === '/v1/health')
-        return json({ ok: true, version: VERSION, ai: !!env.ANTHROPIC_API_KEY, kv: !!env.KV, project: env.FIREBASE_PROJECT_ID || 'NOT SET' }, 200, cors);
+        return json({ ok: true, version: VERSION, ai: !!env.ANTHROPIC_API_KEY, kv: !!env.KV, apple: appleLive(env), project: env.FIREBASE_PROJECT_ID || 'NOT SET' }, 200, cors);
       if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+      if (url.pathname === '/v1/apple/notify') return await handleAppleNotify(req, env); // Apple's servers: no browser origin
       if (!cors['Access-Control-Allow-Origin']) throw httpError(403, 'Origin not allowed');
       if (url.pathname === '/v1/scan-parts') return await handleScan(req, env, cors);
+      if (url.pathname === '/v1/apple/verify') return await handleAppleVerify(req, env, cors);
+      if (url.pathname === '/v1/apple/refresh') return await handleAppleRefresh(req, env, cors);
       throw httpError(404, 'Not found');
     } catch (e) {
       const status = e.status || 500;
@@ -178,6 +192,152 @@ async function verifyFirebaseToken(token, projectId) {
 }
 function b64urlBytes(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
 function b64urlText(s) { return new TextDecoder().decode(b64urlBytes(s)); }
+
+// ---------------- Apple in-app purchase (iPhone app) ----------------
+// Same method as TradeWorkz (13 Dec 2026). The phone is never trusted: the server looks every purchase up with
+// Apple's App Store Server API and decides the plan from Apple's answer. Every purchase carries
+// appAccountToken = appleToken(uid), so a purchase can only switch on the login that bought it.
+// Plans live where the app already reads them: Firestore users/{uid}.plan (+ appData/settings.plan),
+// written with the service account. A website (Paddle) plan that is running is never touched.
+const APPLE_PROD = 'https://api.storekit.itunes.apple.com', APPLE_SANDBOX = 'https://api.storekit-sandbox.itunes.apple.com';
+function appleLive(env) { return !!(env.APPLE_IAP_KEY && env.APPLE_IAP_KEY_ID && env.APPLE_ISSUER_ID && env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY && env.FIREBASE_PROJECT_ID); }
+const appleBundle = env => env.APPLE_BUNDLE_ID || 'au.com.paintworkzpro.app';
+function applePlanOf(env, productId) { // au.com.paintworkzpro.app.pro.monthly → 'pro'
+  const pre = appleBundle(env) + '.', id = String(productId || '');
+  if (!id.startsWith(pre)) return null;
+  const m = id.slice(pre.length).match(/^(solo|pro)\.monthly$/);
+  return m ? m[1] : null;
+}
+async function appleToken(uid) { // same as the app's PWApple.token(): a UUID made from the login id
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('paintworkz:' + uid))).slice(0, 16);
+  h[6] = (h[6] & 0x0f) | 0x40; h[8] = (h[8] & 0x3f) | 0x80;
+  const x = [...h].map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+function b64urlFrom(buf) { const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_'); }
+const b64urlJson = o => b64urlFrom(new TextEncoder().encode(JSON.stringify(o)));
+function pemBytes(pem) { const b = String(pem).replace(/\\n/g, '\n').replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''); return Uint8Array.from(atob(b), c => c.charCodeAt(0)); }
+async function appleJwt(env) {
+  const key = await crypto.subtle.importKey('pkcs8', pemBytes(env.APPLE_IAP_KEY), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64urlJson({ alg: 'ES256', kid: String(env.APPLE_IAP_KEY_ID).trim(), typ: 'JWT' });
+  const body = b64urlJson({ iss: String(env.APPLE_ISSUER_ID).trim(), iat: now, exp: now + 1200, aud: 'appstoreconnect-v1', bid: appleBundle(env) });
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(head + '.' + body));
+  return head + '.' + body + '.' + b64urlFrom(sig);
+}
+const jwsPayload = jws => { try { return JSON.parse(b64urlText(String(jws).split('.')[1] || '')); } catch { return null; } };
+// Production first, then the sandbox (TestFlight and App Review buy in the sandbox; before release production answers 401).
+async function appleGet(env, path) {
+  const jwt = await appleJwt(env);
+  for (const base of [APPLE_PROD, APPLE_SANDBOX]) {
+    const r = await fetch(base + path, { headers: { Authorization: 'Bearer ' + jwt } });
+    if (r.ok) return { ...(await r.json()), env: base === APPLE_PROD ? 'Production' : 'Sandbox' };
+    if (base === APPLE_PROD && (r.status === 404 || r.status === 401)) continue;
+    if (r.status !== 404) { const t = await r.text().catch(() => ''); const e = httpError(502, 'Apple didn\'t answer properly — try again', 'apple'); e.detail = r.status + ' ' + t.slice(0, 120); throw e; }
+  }
+  throw httpError(404, 'Apple doesn\'t know that purchase', 'apple_unknown');
+}
+// The login's current Apple plan, from Apple's own list of this customer's subscriptions.
+async function appleState(env, uid, transactionId) {
+  const token = await appleToken(uid), r = await appleGet(env, `/inApps/v1/subscriptions/${encodeURIComponent(transactionId)}`);
+  let best = null, otid = '';
+  for (const g of r.data || []) for (const lt of g.lastTransactions || []) {
+    const tx = jwsPayload(lt.signedTransactionInfo) || {}, plan = applePlanOf(env, tx.productId);
+    if (!plan || tx.bundleId !== appleBundle(env) || String(tx.appAccountToken || '').toLowerCase() !== token) continue;
+    otid = otid || String(lt.originalTransactionId || tx.originalTransactionId || '');
+    const live = [1, 3, 4].includes(lt.status); // 1 active, 3 billing retry, 4 grace period (2 expired, 5 revoked)
+    if (!live) continue;
+    if (!best || plan === 'pro') best = { plan, status: lt.status === 3 ? 'billing_retry' : 'active', expiresAt: tx.expiresDate ? new Date(tx.expiresDate).toISOString() : '', otid: String(lt.originalTransactionId || tx.originalTransactionId || '') };
+  }
+  return { best, otid: best ? best.otid : otid, env: r.env };
+}
+// ---- Firestore with the service account ----
+let GTOK = null, GTOK_AT = 0;
+async function googleToken(env) {
+  if (GTOK && Date.now() - GTOK_AT < 45 * 60e3) return GTOK;
+  const key = await crypto.subtle.importKey('pkcs8', pemBytes(env.FIREBASE_PRIVATE_KEY), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64urlJson({ alg: 'RS256', typ: 'JWT' });
+  const body = b64urlJson({ iss: String(env.FIREBASE_CLIENT_EMAIL).trim(), scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(head + '.' + body));
+  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + head + '.' + body + '.' + b64urlFrom(sig) });
+  if (!r.ok) throw httpError(502, 'Couldn\'t reach the plan database — try again', 'db');
+  GTOK = (await r.json()).access_token; GTOK_AT = Date.now(); return GTOK;
+}
+const fsDoc = (env, path) => `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
+async function fsGet(env, path) {
+  const r = await fetch(fsDoc(env, path), { headers: { Authorization: 'Bearer ' + await googleToken(env) } });
+  if (r.status === 404) return {};
+  if (!r.ok) throw httpError(502, 'Couldn\'t read your plan — try again', 'db');
+  const out = {}; for (const [k, v] of Object.entries((await r.json()).fields || {})) out[k] = v.stringValue ?? (v.integerValue != null ? Number(v.integerValue) : v.doubleValue ?? v.booleanValue ?? null);
+  return out;
+}
+async function fsSet(env, path, obj) { // merge: only the listed fields change
+  const mask = Object.keys(obj).map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&');
+  const fields = {}; for (const [k, v] of Object.entries(obj)) fields[k] = { stringValue: String(v) };
+  const r = await fetch(fsDoc(env, path) + '?' + mask, { method: 'PATCH', headers: { Authorization: 'Bearer ' + await googleToken(env), 'content-type': 'application/json' }, body: JSON.stringify({ fields }) });
+  if (!r.ok) throw httpError(502, 'Couldn\'t save your plan — try again', 'db');
+}
+// Put Apple's answer into the login's plan. Never touches a running website (Paddle) plan or the owner login.
+async function applyApple(env, uid, st) {
+  const doc = await fsGet(env, 'users/' + encodeURIComponent(uid));
+  if (st.otid && env.KV) await env.KV.put('aplot:' + st.otid, uid);
+  if (doc.plan === 'owner') return { plan: doc.plan, kept: 'owner' };
+  const paddleRunning = doc.planSource !== 'apple' && (doc.plan === 'solo' || doc.plan === 'pro') && !!doc.paddleSubscriptionId;
+  if (paddleRunning) return { plan: doc.plan, kept: 'paddle' };
+  const now = new Date().toISOString();
+  if (st.best) {
+    await fsSet(env, 'users/' + encodeURIComponent(uid), { plan: st.best.plan, planSource: 'apple', planUpdatedAt: now, appleOtid: st.best.otid, appleStatus: st.best.status, appleExpiresAt: st.best.expiresAt, appleEnv: st.env || '' });
+    await fsSet(env, 'users/' + encodeURIComponent(uid) + '/appData/settings', { plan: st.best.plan, planUpdatedAt: now });
+    return { plan: st.best.plan, status: st.best.status };
+  }
+  if (doc.planSource === 'apple' && doc.plan !== 'free') {
+    await fsSet(env, 'users/' + encodeURIComponent(uid), { plan: 'free', planUpdatedAt: now, appleStatus: 'ended' });
+    await fsSet(env, 'users/' + encodeURIComponent(uid) + '/appData/settings', { plan: 'free', planUpdatedAt: now });
+    return { plan: 'free', status: 'ended' };
+  }
+  return { plan: doc.plan || 'free' };
+}
+async function appleLogin(req, env) {
+  if (!appleLive(env)) throw httpError(503, 'iPhone payments aren\'t switched on yet', 'not_configured');
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/, '');
+  if (!token) throw httpError(401, 'Please sign in again', 'auth');
+  return verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
+}
+async function handleAppleVerify(req, env, cors) {
+  const claims = await appleLogin(req, env), uid = claims.sub;
+  if (await bump(env, `aplv:${uid}:${new Date().toISOString().slice(0, 13)}`, 3600) > 40) throw httpError(429, 'Too many tries — wait a bit', 'rate');
+  const b = await readJson(req, 20000);
+  const ids = (Array.isArray(b.transactionIds) ? b.transactionIds : [b.transactionId]).map(x => String(x || '')).filter(x => /^\d{1,32}$/.test(x)).slice(0, 20);
+  if (!ids.length) throw httpError(400, 'No purchase to check', 'bad_request');
+  const token = await appleToken(uid);
+  for (const id of ids) {
+    const r = await appleGet(env, `/inApps/v1/transactions/${id}`), tx = jwsPayload(r.signedTransactionInfo) || {};
+    if (!applePlanOf(env, tx.productId) || tx.bundleId !== appleBundle(env) || String(tx.appAccountToken || '').toLowerCase() !== token || tx.revocationDate) continue;
+    return json({ ok: true, ...(await applyApple(env, uid, await appleState(env, uid, tx.transactionId))) }, 200, cors);
+  }
+  throw httpError(400, 'That purchase isn\'t for this PaintWorkz login', 'not_yours');
+}
+async function handleAppleRefresh(req, env, cors) {
+  const claims = await appleLogin(req, env), uid = claims.sub;
+  if (await bump(env, `aplr:${uid}:${new Date().toISOString().slice(0, 13)}`, 3600) > 20) throw httpError(429, 'Too many tries — wait a bit', 'rate');
+  const doc = await fsGet(env, 'users/' + encodeURIComponent(uid));
+  if (doc.planSource !== 'apple' || !doc.appleOtid) return json({ ok: true, plan: doc.plan || 'free', apple: false }, 200, cors);
+  return json({ ok: true, ...(await applyApple(env, uid, await appleState(env, uid, doc.appleOtid))) }, 200, cors);
+}
+// App Store Server Notifications V2: only read WHICH purchase it is about, then ask Apple ourselves (a forged message changes nothing).
+async function handleAppleNotify(req, env) {
+  if (!appleLive(env)) return json({ error: 'Not set up' }, 503);
+  const raw = await req.text(); if (raw.length > 200000) return json({ error: 'Too large' }, 413);
+  let body; try { body = JSON.parse(raw); } catch { return json({ error: 'Bad JSON' }, 400); }
+  const n = jwsPayload(body.signedPayload) || {}, d = n.data || {}, tx = jwsPayload(d.signedTransactionInfo) || {};
+  if (d.bundleId && d.bundleId !== appleBundle(env)) return json({ ok: true, ignored: 'other app' });
+  const uid = tx.originalTransactionId && env.KV ? await env.KV.get('aplot:' + tx.originalTransactionId) : null;
+  if (!uid || !tx.transactionId) return json({ ok: true, ignored: 'unknown purchase' });
+  try { return json({ ok: true, type: n.notificationType || '', ...(await applyApple(env, uid, await appleState(env, uid, String(tx.transactionId)))) }); }
+  catch (e) { return json({ ok: false, error: e.message }, 500); } // 500 → Apple retries later
+}
 
 // ---------------- helpers ----------------
 const MEM = new Map();
