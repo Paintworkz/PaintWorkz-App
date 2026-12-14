@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.523'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.524'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -4001,7 +4001,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.523</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.524</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5081,7 +5081,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.523</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.524</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -9809,7 +9809,7 @@ const firebaseConfig = {
         let y = 15;
 
         // Logo
-        if (headerLogo) pwAddLogoFit(doc, headerLogo, 145, 5, 50, 20);
+        if (headerLogo) pwAddLogoFit(doc, headerLogo, 140, 4, 50, 20); // v1.16.524: right edge lines up with the box (190mm)
 
         // Title — same as genMixingCard
         doc.setFontSize(28); doc.setFont(undefined,'bold');
@@ -18242,7 +18242,7 @@ const firebaseConfig = {
 
         //        HEADER: 3 equal zones                                                                                                                
         // Left: company info  |  Centre: gold title box  |  Right: logo
-        const logoB64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+        const logoB64 = pwFormLogo();
         const totalW = rm - lm;
         const zoneW = totalW / 3;
         const leftEnd    = lm + zoneW;      // ~75
@@ -18252,8 +18252,7 @@ const firebaseConfig = {
 
         // Logo     right zone
         if (logoB64) {
-            try { doc.addImage(logoB64,'PNG', logoX, y, logoS, logoS, undefined,'FAST'); }
-            catch(e){ try { doc.addImage(logoB64,'JPEG', logoX, y, logoS, logoS, undefined,'FAST'); } catch(e2){} }
+            pwAddLogoFit(doc, logoB64, logoX, y, logoS, logoS, 'center');
         }
 
         // Company info     left zone
@@ -18442,26 +18441,21 @@ const firebaseConfig = {
     function pwFormLogo() {
         try { return window.currentCompanyLogo || localStorage.getItem('companyLogo') || window.currentHeaderLogo || localStorage.getItem('headerLogo') || ''; } catch(e) { return ''; }
     }
-    // Fits the logo inside the box without squashing it, right-aligned and centred top-to-bottom.
-    function pwAddLogoFit(doc, logo, x, y, boxW, boxH) {
+    // Fits the logo inside the box without squashing it, centred top-to-bottom; align 'right' (default), 'left' or 'center'.
+    function pwAddLogoFit(doc, logo, x, y, boxW, boxH, align) {
         if (!logo) return;
         try {
             const p = doc.getImageProperties(logo);
             const r = Math.min(boxW / p.width, boxH / p.height), w = p.width * r, h = p.height * r;
             const fmt = String(logo).startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
-            doc.addImage(logo, fmt, x + boxW - w, y + (boxH - h) / 2, w, h);
+            const lx = align === 'left' ? x : (align === 'center' ? x + (boxW - w) / 2 : x + boxW - w);
+            doc.addImage(logo, fmt, lx, y + (boxH - h) / 2, w, h, undefined, 'FAST');
         } catch(e) { try { doc.addImage(logo, 'PNG', x, y, boxW, boxH); } catch(e2) {} }
     }
-    function _addLogoToPDF(doc, logoBase64, x, y, w, h) {
+    window.pwFormLogo = pwFormLogo; window.pwAddLogoFit = pwAddLogoFit;
+    function _addLogoToPDF(doc, logoBase64, x, y, w, h) { // v1.16.524: fitted (was stretched to the box; and it called itself on error)
         if (!logoBase64) return;
-        try {
-            // Detect format from data URI
-            const fmt = logoBase64.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
-            // Use alias so jsPDF caches the decoded image — only processes it once per session
-            doc.addImage(logoBase64, fmt, x, y, w, h, 'company_logo', 'FAST');
-        } catch(e) {
-            try { _addLogoToPDF(doc, logoBase64, x, y, w, h, 'company_logo', 'FAST'); } catch(e2) {}
-        }
+        pwAddLogoFit(doc, logoBase64, x, y, w, h, x > 100 ? 'right' : 'left');
     }
 
     // ===== SUPPLY DOCKET =====
@@ -18620,7 +18614,7 @@ const firebaseConfig = {
             let x = 15;
             
             // Logo
-            const logoBase64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+            const logoBase64 = pwFormLogo();
             if (logoBase64) {
                 try {
                     _addLogoToPDF(doc, logoBase64, 145, 5, 50, 50);
@@ -19136,7 +19130,7 @@ const firebaseConfig = {
             let x = 15;
             
             // Logo
-            const logoBase64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+            const logoBase64 = pwFormLogo();
             if (logoBase64) {
                 try {
                     _addLogoToPDF(doc, logoBase64, 145, 5, 50, 50);
@@ -19650,7 +19644,7 @@ const firebaseConfig = {
             let x = 15;
             
             // Logo
-            const logoBase64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+            const logoBase64 = pwFormLogo();
             if (logoBase64) {
                 try {
                     _addLogoToPDF(doc, logoBase64, 145, 5, 50, 50);
@@ -20160,7 +20154,7 @@ const firebaseConfig = {
         let x = 15;
         
         // Try to load logo from localStorage
-        const logoBase64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+        const logoBase64 = pwFormLogo();
         
         // Add logo in top right if exists
         if (logoBase64) {
@@ -20568,7 +20562,7 @@ const firebaseConfig = {
                 const pageHeight = doc.internal.pageSize.getHeight();
                 
                 // ===== LOGO =====
-                if (headerLogo) pwAddLogoFit(doc, headerLogo, 145, 5, 50, 20);
+                if (headerLogo) pwAddLogoFit(doc, headerLogo, 140, 4, 50, 20); // v1.16.524: right edge lines up with the box (190mm)
                 
                 // ===== TITLE =====
                 doc.setFontSize(28);
@@ -21077,7 +21071,7 @@ const firebaseConfig = {
                     }
                     doc.addPage();
                     let _by = 15;
-                    if (headerLogo) pwAddLogoFit(doc, headerLogo, 145, 5, 50, 20);
+                    if (headerLogo) pwAddLogoFit(doc, headerLogo, 140, 4, 50, 20); // v1.16.524: right edge lines up with the box (190mm)
 
                     // ── TITLE (same as page 1) ────────────────────────────────
                     doc.setFontSize(28); doc.setFont(undefined,'bold'); doc.setTextColor(128,0,128);
@@ -21396,6 +21390,9 @@ const firebaseConfig = {
                     }
                 } catch(qrErr) { console.warn('QR embed failed:', qrErr); }
                 
+                // v1.16.524: shop logo on the left of the header, the same size as the QR code on the right
+                const _shopLogo = pwFormLogo();
+                if (_shopLogo) pwAddLogoFit(doc, _shopLogo, headerX + 3, headerY + 2, 36, 36, 'left');
                 // Enlarged PAINTWORKZ branding (18pt, gold) - CENTERED IN BOX
                 doc.setFontSize(18);
                 doc.setFont(undefined, 'bold');
@@ -21403,7 +21400,7 @@ const firebaseConfig = {
                 // v1.16.469: the shop's own name from Company Details (was hard-coded 'PAINTWORKZ')
                 let paintworkzText = 'PAINTWORKZ';
                 try { const _cs = JSON.parse(localStorage.getItem('companySettings') || '{}'); const _nm = (_cs.businessName || _cs.name || '').trim(); if (_nm && _nm !== 'Your Business Name') paintworkzText = _nm.toUpperCase(); } catch(e) {}
-                while (doc.getTextWidth(paintworkzText) > headerWidth - 50 && doc.getFontSize() > 10) doc.setFontSize(doc.getFontSize() - 1);
+                while (doc.getTextWidth(paintworkzText) > headerWidth - (_shopLogo ? 86 : 50) && doc.getFontSize() > 10) doc.setFontSize(doc.getFontSize() - 1);
                 const paintworkzWidth = doc.getTextWidth(paintworkzText);
                 const headerCenterX = headerX + (headerWidth - paintworkzWidth) / 2;
                 doc.text(paintworkzText, headerCenterX, headerY + 12);
@@ -21855,7 +21852,7 @@ const firebaseConfig = {
             const items = window.pdfItemsToUse || window.items || [];
             const currentJob = JSON.parse(localStorage.getItem('currentJob')) || {};
             const currentClient = JSON.parse(localStorage.getItem('currentClient')) || {};
-            const logoBase64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+            const logoBase64 = pwFormLogo();
             
             const pageWidth = doc.internal.pageSize.getWidth();
             const margin = 10;
@@ -29535,7 +29532,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
             let y = 8;
 
             // ── HEADER (identical layout to paint price list) ──
-            const logoB64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+            const logoB64 = pwFormLogo();
             const totalW = rm - lm;
             const zoneW = totalW / 3;
             const leftEnd    = lm + zoneW;
@@ -29544,8 +29541,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
             const logoX = rightStart + (zoneW - logoS) / 2;
 
             if (logoB64) {
-                try { doc.addImage(logoB64,'PNG', logoX, y, logoS, logoS, undefined,'FAST'); }
-                catch(e){ try { doc.addImage(logoB64,'JPEG', logoX, y, logoS, logoS, undefined,'FAST'); } catch(e2){} }
+                pwAddLogoFit(doc, logoB64, logoX, y, logoS, logoS, 'center');
             }
 
             const infoMaxW = zoneW - 4;
@@ -29685,7 +29681,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
             let y = 8;
 
             // ── HEADER (same as paint price list) ──
-            const logoB64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+            const logoB64 = pwFormLogo();
             const totalW = rm - lm;
             const zoneW = totalW / 3;
             const leftEnd    = lm + zoneW;
@@ -29694,8 +29690,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
             const logoX = rightStart + (zoneW - logoS) / 2;
 
             if (logoB64) {
-                try { doc.addImage(logoB64,'PNG', logoX, y, logoS, logoS, undefined,'FAST'); }
-                catch(e){ try { doc.addImage(logoB64,'JPEG', logoX, y, logoS, logoS, undefined,'FAST'); } catch(e2){} }
+                pwAddLogoFit(doc, logoB64, logoX, y, logoS, logoS, 'center');
             }
 
             const infoMaxW = zoneW - 4;
@@ -29897,10 +29892,10 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
             const cs = JSON.parse(localStorage.getItem('companySettings') || '{}');
             const pw=210, ph=297, lm=12, rm=pw-12;
             let y = 8;
-            const logoB64 = window.currentCompanyLogo || localStorage.getItem('companyLogo');
+            const logoB64 = pwFormLogo();
             const totalW=rm-lm, zoneW=totalW/3, leftEnd=lm+zoneW;
             const logoS=24, logoX=lm+zoneW*2+(zoneW-logoS)/2;
-            if(logoB64){try{doc.addImage(logoB64,'PNG',logoX,y,logoS,logoS,undefined,'FAST');}catch(e){try{doc.addImage(logoB64,'JPEG',logoX,y,logoS,logoS,undefined,'FAST');}catch(e2){}}}
+            if(logoB64) pwAddLogoFit(doc, logoB64, logoX, y, logoS, logoS, 'center');
             const infoMaxW=zoneW-4;
             doc.setFont('helvetica','bold');doc.setFontSize(9.5);doc.setTextColor(22,22,22);
             const nameLines=doc.splitTextToSize(cs.name||'PaintWorkz',infoMaxW);
@@ -30831,7 +30826,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
         const totalParts = safeItems.reduce((s,i) => s+(parseInt(i.qty)||1), 0);
         const totalSqm   = safeItems.reduce((s,i) => s+((parseFloat(i.sqm)||0)*(parseInt(i.qty)||1)), 0).toFixed(2);
         const colours    = [...new Set(safeItems.map(i => i.color||i.colour).filter(Boolean))];
-        const logoData   = window._companyLogoDataUri || localStorage.getItem('companyLogo');
+        const logoData   = window._companyLogoDataUri || pwFormLogo();
 
         // v1.16.483: sheet layout from pwLabelSheet() — A4 Avery as before, or US Letter Avery on Letter paper
         const _sheet = pwLabelSheet(sizeVal);
@@ -30858,7 +30853,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
 
             // Logo top right — square dimensions to prevent oblong distortion
             const _logoSz = is8 ? 26 : (is10 ? 22 : 14);
-            if (logoData) { try { doc.addImage(logoData,"PNG", x+lw-_logoSz-2, y+2, _logoSz, _logoSz); } catch(e){} }
+            if (logoData) pwAddLogoFit(doc, logoData, x+lw-_logoSz-2, y+2, _logoSz, _logoSz, 'right');
 
             // ── Header row: Job # | Client ──────────────────
             // In blank mode, data values are empty — labels/structure stay identical
@@ -31010,9 +31005,9 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
 
         // Company logo if available
         let logoY = 20;
-        const logoData = window._companyLogoDataUri || localStorage.getItem('companyLogo');
+        const logoData = window._companyLogoDataUri || pwFormLogo();
         if (logoData) {
-            try { doc.addImage(logoData, 'PNG', 15, logoY, 30, 30); } catch(e) {}
+            pwAddLogoFit(doc, logoData, 15, logoY, 30, 30, 'left');
         }
 
         // Company name top right
@@ -31205,7 +31200,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
         if (sizeVal === 10) { try { doc.setProperties({ margins: { top:0, bottom:0, left:0, right:0 } }); } catch(e){} }
         const jobNum = document.getElementById('jN')?.value || '';
         const jobClient = document.getElementById('cli')?.options[document.getElementById('cli')?.selectedIndex]?.text || '';
-        const logoData = window._companyLogoDataUri || localStorage.getItem('companyLogo');
+        const logoData = window._companyLogoDataUri || pwFormLogo();
         
         // Calculate totals for QR code
         const totalParts = selected.length;
@@ -31232,7 +31227,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
             // Logo top right — square dimensions to prevent oblong distortion
             const logoSize = sizeVal === 8 ? 24 : (is10 ? 20 : 13);
             const logoX = x + lw - logoSize - 2;
-            if (logoData) { try { doc.addImage(logoData, 'PNG', logoX, y + 2, logoSize, logoSize); } catch(e) {} }
+            if (logoData) pwAddLogoFit(doc, logoData, logoX, y + 2, logoSize, logoSize, 'right');
 
             // Header text — constrained to not overlap logo
             const maxHeaderW = lw - logoSize - 8;
