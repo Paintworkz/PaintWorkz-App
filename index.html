@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.514'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.515'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -3977,7 +3977,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.514</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.515</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -4066,6 +4066,11 @@ const firebaseConfig = {
                             </select>
                         </div>
                     </div>
+                    <label class="staff-hidden" style="display:flex; align-items:center; gap:10px; background:#1c2163; border:1px solid #3949ab; border-radius:6px; padding:9px 10px; margin-bottom:10px; cursor:pointer;">
+                        <input type="checkbox" id="prefDemoToggle" onchange="pwSetDemoData(this.checked)" style="width:20px; height:20px; flex-shrink:0; accent-color:#d4af37;">
+                        <span><span style="display:block; font-weight:900; font-size:11px; color:#fff;">🧪 SHOW DEMO DATA</span>
+                        <span style="display:block; font-size:10px; color:#9fa8da;">Sample jobs (1001–1003), clients and paint formulas to try the app. Turn off to remove them; your own jobs are never touched.</span></span>
+                    </label>
                     <div id="prefSaveStatus" style="font-size:10px; color:#81c784; font-weight:700; min-height:14px;"></div>
                 </div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:15px; margin-bottom:15px;">
@@ -5052,7 +5057,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.514</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.515</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -7535,6 +7540,9 @@ const firebaseConfig = {
                     var _th = document.getElementById('themeSelect'); if (_th) _th.value = prefs.theme;
                 }
             } finally { window._pwPrefLoading = false; }
+            // v1.16.515: demo data switch follows the account to every device
+            if (prefs.demoOff === true) { if (!pwDemoOff()) { localStorage.setItem('pw_demo_off', '1'); } try { pwRemoveDemoData(true); } catch(e) {} }
+            else if (prefs.demoOff === false) { localStorage.removeItem('pw_demo_off'); }
             // Sync dropdowns
             _syncPrefDropdowns();
             if (prefs.units && prefs.units !== _unitsBefore) pwRefreshUnitViews(); else { try { _applyUnitLabels(); } catch(e) {} }
@@ -7560,6 +7568,7 @@ const firebaseConfig = {
             var el = document.getElementById(pair[0]);
             if (el) el.value = pair[1];
         });
+        try { var _dt = document.getElementById('prefDemoToggle'); if (_dt) _dt.checked = !pwDemoOff(); } catch(e) {}
     }
     window.loadUserPreferences = loadUserPreferences;
     window._syncPrefDropdowns  = _syncPrefDropdowns;
@@ -11392,11 +11401,13 @@ const firebaseConfig = {
     // door profiles so new users can try entering a job straight away.
     // Only runs when the user has no Firestore data (first login on a fresh account).
     // Does NOT run for the owner account.
-    function seedDemoDataForNewUser() {
+    function seedDemoDataForNewUser(opts) {
         if (!window.currentUser) return;
         if (window.currentUser.email === OWNER_EMAIL) return;
+        const force = !!(opts && opts.force); // v1.16.515: "Show demo data" switched on: add back whatever is missing
+        if (!force && pwDemoOff()) return;    // switched off in Settings
         // Skip if already seeded this session
-        if (sessionStorage.getItem('pw_demo_seeded_' + window.currentUser.uid)) return;
+        if (!force && sessionStorage.getItem('pw_demo_seeded_' + window.currentUser.uid)) return;
         // Skip seeding jobs/clients if user has real (non-demo) jobs
         const preCheckJobs = JSON.parse(localStorage.getItem('jobHistory') || '[]').filter(function(j) { return !pwIsBlankJob(j); }); // v1.16.513
         const realJobs = preCheckJobs.filter(function(j) { return !j.id || !j.id.startsWith('demo-'); });
@@ -11407,13 +11418,14 @@ const firebaseConfig = {
 
         // --- Demo Clients ---
         const existingClients = getClientDatabase();
-        if (!hasRealJobs && Object.keys(existingClients).length === 0) {
-            const demoClients = {
+        if (force || (!hasRealJobs && Object.keys(existingClients).length === 0)) {
+            let demoClients = {
                 'demo-client-001': { id:'demo-client-001', name:'Sample Kitchens',   phone:'', email:'', address:'', notes:'Demo client     replace with your own', createdDate: new Date().toISOString() },
                 'demo-client-002': { id:'demo-client-002', name:'Test Cabinetry Co', phone:'', email:'', address:'', notes:'Demo client     replace with your own', createdDate: new Date().toISOString() },
                 'demo-client-003': { id:'demo-client-003', name:'Demo Joinery',      phone:'', email:'', address:'', notes:'Demo client     replace with your own', createdDate: new Date().toISOString() },
                 'demo-client-004': { id:'demo-client-004', name:'Walk in Client',    phone:'', email:'', address:'', notes:'',                                    createdDate: new Date().toISOString() }
             };
+            if (force) { const merged = Object.assign({}, existingClients); Object.keys(demoClients).forEach(function(k) { if (!merged[k]) merged[k] = demoClients[k]; }); demoClients = merged; }
             saveClientDatabase(demoClients);
             try { if (typeof populateClientDropdown === 'function') populateClientDropdown(); } catch(e) {}
             try { if (typeof renderClientsList === 'function') renderClientsList(); } catch(e) {}
@@ -11423,8 +11435,8 @@ const firebaseConfig = {
 
         // --- Demo Paint Formula --- always seed if empty
         const existingFormulas = JSON.parse(localStorage.getItem('paintFormulas') || '[]');
-        if (!Array.isArray(existingFormulas) || existingFormulas.length === 0) {
-            const demoFormulas = [
+        if (force || !Array.isArray(existingFormulas) || existingFormulas.length === 0) {
+            let demoFormulas = [
                 {
                     id: 'demo-formula-001', brand: 'Dulux', color: 'LEXICON QUARTER', finish: 'Satin',
                     product: 'Aquanamel Poly', code: 'XTSW1C2', evicCode: 'XTSW1C2',
@@ -11462,8 +11474,10 @@ const firebaseConfig = {
                     notes: 'Demo formula'
                 }
             ];
+            if (force && Array.isArray(existingFormulas)) { const have = new Set(existingFormulas.map(function(x) { return x && x.id; })); demoFormulas = existingFormulas.concat(demoFormulas.filter(function(x) { return !have.has(x.id); })); }
             paintDatabase = demoFormulas;
             localStorage.setItem('paintFormulas', JSON.stringify(demoFormulas));
+            if (force) { try { savePaintFormulas(); } catch(e) {} }
             try { if (typeof renderPaintFormulaList === 'function') renderPaintFormulaList(); } catch(e) {}
             console.log('     Demo paint formula seeded for new user');
         }
@@ -11555,7 +11569,7 @@ const firebaseConfig = {
 
         // --- Demo Jobs ---
         const existingJobs = preCheckJobs; // v1.16.513: blank records ignored
-        if (!hasRealJobs && existingJobs.length === 0) {
+        if (force || (!hasRealJobs && existingJobs.length === 0)) {
             const today = new Date();
             const fmt = d => d.toLocaleDateString('en-AU');
             const iso = d => d.toISOString();
@@ -11603,12 +11617,83 @@ const firebaseConfig = {
                     ]
                 }
             ];
-            safeStorage.setJSON('jobHistory', demoJobs);
+            if (force) { // keep every job already there; add demo jobs whose number isn't used
+                const all = JSON.parse(localStorage.getItem('jobHistory') || '[]');
+                const nums = new Set(all.map(function(j) { return String(j.jobNum); })), ids = new Set(all.map(function(j) { return j.id; }));
+                safeStorage.setJSON('jobHistory', all.concat(demoJobs.filter(function(j) { return !ids.has(j.id) && !nums.has(String(j.jobNum)); })));
+                pwRefreshJobLists();
+            } else safeStorage.setJSON('jobHistory', demoJobs);
             try { if (typeof renderHistory === 'function') renderHistory(); } catch(e) {}
             console.log('     Demo jobs seeded for new user');
         }
     }
     //        End demo seed                                                                                                                                                                            
+
+    // v1.16.515: "Show demo data" switch (Admin → General Settings → My Preferences)
+    function pwDemoOff() { try { return localStorage.getItem('pw_demo_off') === '1'; } catch(e) { return false; } }
+    const PW_DEMO_JOB_CLIENTS = ['sample kitchens', 'test cabinetry co', 'demo joinery'];
+    function pwIsDemoJob(j) { // id demo-… on the phone; uploaded copies lose that id but keep code DEMO00x + a demo client
+        if (!j) return false;
+        if (j.id && String(j.id).indexOf('demo-') === 0) return true;
+        return /^DEMO00\d$/.test(String(j.code || '')) && PW_DEMO_JOB_CLIENTS.indexOf(String(j.client || '').trim().toLowerCase()) >= 0;
+    }
+    function pwRefreshJobLists() {
+        try {
+            const all = JSON.parse(localStorage.getItem('jobHistory') || '[]');
+            const act = all.filter(function(j) { return !j.archived; }), arc = all.filter(function(j) { return j.archived; });
+            fullHistory = act.concat(arc);
+            history = act.filter(function(j) { return !j.completed && (!j.jobStatus || j.jobStatus === 'job'); });
+        } catch(e) {}
+        try { if (typeof renderHistory === 'function') renderHistory(); } catch(e) {}
+        try { if (typeof updateDashboard === 'function') updateDashboard(); } catch(e) {}
+    }
+    function pwRemoveDemoData(silent) {
+        const out = { jobs: 0, clients: 0, formulas: 0 };
+        // jobs: phone list + any uploaded copies in the cloud
+        const all = JSON.parse(localStorage.getItem('jobHistory') || '[]');
+        const demo = all.filter(pwIsDemoJob), keep = all.filter(function(j) { return !pwIsDemoJob(j); });
+        if (demo.length) {
+            safeStorage.setJSON('jobHistory', keep); out.jobs = demo.length;
+            const uid = (typeof pwSafeUid === 'function') ? pwSafeUid() : null;
+            if (uid && window.firebaseDb && window.deleteDoc && window.getDoc) demo.forEach(function(j) {
+                [pwJobDocId(j), j.id].filter(function(x, i, a) { return x && a.indexOf(x) === i && String(x).indexOf('/') < 0; }).forEach(function(docId) {
+                    const ref = window.doc(window.firebaseDb, 'users', uid, 'jobs', docId);
+                    window.getDoc(ref).then(function(snap) { if (snap.exists() && pwIsDemoJob(Object.assign({ id: docId }, snap.data()))) return window.deleteDoc(ref); }).catch(function() {});
+                });
+            });
+            pwRefreshJobLists();
+        }
+        // anything a real job uses is kept (a client or colour the shop has started using)
+        const real = keep, used = function(txt) { txt = String(txt || '').trim().toLowerCase(); return !!txt && real.some(function(j) { return String(j.client || '').trim().toLowerCase() === txt || String(j.color || '').toLowerCase().indexOf(txt) >= 0 || String(j.colors || '').toLowerCase().indexOf(txt) >= 0; }); };
+        try {
+            const db = getClientDatabase(); let changed = false;
+            Object.keys(db).forEach(function(k) { if (k.indexOf('demo-client-') === 0 && !used(db[k] && db[k].name)) { delete db[k]; changed = true; out.clients++; } });
+            if (changed) { saveClientDatabase(db); try { populateClientDropdown(); } catch(e) {} try { renderClientsList(); } catch(e) {} }
+        } catch(e) {}
+        try {
+            const pf = JSON.parse(localStorage.getItem('paintFormulas') || '[]');
+            const left = pf.filter(function(x) { return !(x && x.id && String(x.id).indexOf('demo-formula-') === 0 && !used(x.color)); });
+            if (left.length < pf.length) { out.formulas = pf.length - left.length; paintDatabase = left; savePaintFormulas(); try { renderPaintFormulaList(); } catch(e) {} }
+        } catch(e) {}
+        if (!silent) notify('🧪 Demo data removed: ' + out.jobs + ' jobs, ' + out.clients + ' clients, ' + out.formulas + ' formulas');
+        return out;
+    }
+    async function pwSetDemoData(on) {
+        if (!on) {
+            if (!confirm('Remove the demo data?\n\nSample jobs 1001–1003, the sample clients and the sample paint formulas are removed. Your own jobs, clients and formulas are not touched. You can turn it back on any time.')) { _syncPrefDropdowns(); return; }
+            localStorage.setItem('pw_demo_off', '1');
+            pwRemoveDemoData(false);
+        } else {
+            localStorage.removeItem('pw_demo_off');
+            seedDemoDataForNewUser({ force: true });
+            notify('🧪 Demo data added back');
+        }
+        const ok = await pwSavePrefsCloud({ demoOff: !on });
+        const el = document.getElementById('prefSaveStatus');
+        if (el) { el.textContent = ok ? '✓ Saved to your account' : '⚠️ Saved on this device only — not signed in or offline'; setTimeout(function(){ el.textContent=''; }, 3000); }
+        _syncPrefDropdowns();
+    }
+    window.pwSetDemoData = pwSetDemoData;
 
     function initializeDefaultClients() {
         // For new users: start empty. Clients are added via Admin > Clients.
