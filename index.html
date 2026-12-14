@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.520'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.521'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -3996,7 +3996,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.520</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.521</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5076,7 +5076,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.520</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.521</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -24810,13 +24810,18 @@ const firebaseConfig = {
                     pdf.addImage(cut(bl.top, bl.h), 'JPEG', M, y, PW, hMM);
                     y += hMM + gap;
                 } else {
-                    // Taller than a page (e.g. a long job list): slice it across pages
-                    if (y > M) { pdf.addPage(); y = M; }
-                    for (let t = 0; t < bl.h; t += pagePx) {
-                        const h = Math.min(pagePx, bl.h - t);
-                        if (t > 0) { pdf.addPage(); y = M; }
+                    // Taller than a page (e.g. a long job list): slice it across pages.
+                    // v1.16.521: start on the CURRENT page if there's room (it used to always start a new page,
+                    // leaving page 1 with just the heading when Job Breakdown was the only section)
+                    if (M + PH - y < 40) { pdf.addPage(); y = M; }
+                    let t = 0, first = true;
+                    while (t < bl.h) {
+                        const room = Math.floor((M + PH - y) / mmPerPx);
+                        const h = Math.min(room, bl.h - t);
+                        if (!first) { /* new page already started below */ }
                         pdf.addImage(cut(bl.top + t, h), 'JPEG', M, y, PW, h * mmPerPx);
-                        y += h * mmPerPx + gap;
+                        y += h * mmPerPx + gap; t += h; first = false;
+                        if (t < bl.h) { pdf.addPage(); y = M; }
                     }
                 }
                 await new Promise(r => setTimeout(r, 0)); // keep the app responsive between pages
@@ -25235,14 +25240,8 @@ const firebaseConfig = {
             // Remove include-print labels from output
             clone.querySelectorAll('.rpt-include-label').forEach(el => el.remove());
 
-            // Add page-break to job breakdown
-            const cards = clone.querySelectorAll('.report-card');
-            cards.forEach(card => {
-                const title = card.querySelector('.report-card-title');
-                if (title && title.textContent.includes('JOB BREAKDOWN')) {
-                    card.style.pageBreakBefore = 'always';
-                }
-            });
+            // (v1.16.521: the Job Breakdown page break is set after the section filter below,
+            // only if another section is printed before it — otherwise page 1 was just the heading)
 
             // Filter sections based on _rptSections settings
             // Keywords must match the actual report-card-title text (case-insensitive via .toUpperCase())
@@ -25264,6 +25263,8 @@ const firebaseConfig = {
             // Tinter Usage was under Top Colours; the KPI tickbox did nothing)
             clone.querySelectorAll('[data-rpt]').forEach(el => { if (_rptSections[el.dataset.rpt] && !_rptSections[el.dataset.rpt].on) el.style.display = 'none'; });
             clone.querySelectorAll('.pw-rpt-kpi').forEach(g => { if (![...g.children].some(c => c.style.display !== 'none')) g.style.display = 'none'; });
+            { const _vis = [...clone.querySelectorAll('.report-card, .pw-rpt-kpi')].filter(c => c.style.display !== 'none');
+              _vis.forEach((c, i) => { if (c.dataset.rpt === 'jobs' && i > 0) c.style.pageBreakBefore = 'always'; }); }
             clone.querySelectorAll('.report-card:not([data-rpt])').forEach(card => {
                 const titleEl = card.querySelector('.report-card-title');
                 const titleText = (titleEl ? titleEl.textContent : '').toUpperCase();
