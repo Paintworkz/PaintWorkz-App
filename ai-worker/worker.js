@@ -11,6 +11,8 @@
 //   POST /v1/apple/verify  → iPhone app: { transactionIds:[…] } checks the purchase WITH APPLE, then sets the plan
 //   POST /v1/apple/refresh → iPhone app: re-checks the shop's Apple plan with Apple (renewed / ended)
 //   POST /v1/apple/notify  → App Store Server Notifications V2 (renewals, cancels, refunds; no login, re-checked with Apple)
+//   POST /v1/account/delete → { confirm:'DELETE', dryRun? } deletes the signed-in shop's login and ALL its data (App Store rule 5.1.1(v)).
+//                            Never the owner login, a staff login, or a shop with a running website (Paddle) plan.
 //
 // Apple payments (iPhone app only; website sign-ups stay on Paddle). Extra settings:
 //   Secret  APPLE_IAP_KEY          the In-App Purchase key's .p8 text (App Store Connect → Users and Access → Integrations → In-App Purchase)
@@ -37,7 +39,7 @@
 //           MODEL               claude-sonnet-5-5 (optional)
 // KV binding (optional but recommended so limits hold across Cloudflare's servers): KV
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 
@@ -55,6 +57,7 @@ export default {
       if (url.pathname === '/v1/scan-parts') return await handleScan(req, env, cors);
       if (url.pathname === '/v1/apple/verify') return await handleAppleVerify(req, env, cors);
       if (url.pathname === '/v1/apple/refresh') return await handleAppleRefresh(req, env, cors);
+      if (url.pathname === '/v1/account/delete') return await handleAccountDelete(req, env, cors);
       throw httpError(404, 'Not found');
     } catch (e) {
       const status = e.status || 500;
@@ -258,7 +261,7 @@ async function googleToken(env) {
   const key = await crypto.subtle.importKey('pkcs8', pemBytes(env.FIREBASE_PRIVATE_KEY), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
   const now = Math.floor(Date.now() / 1000);
   const head = b64urlJson({ alg: 'RS256', typ: 'JWT' });
-  const body = b64urlJson({ iss: String(env.FIREBASE_CLIENT_EMAIL).trim(), scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
+  const body = b64urlJson({ iss: String(env.FIREBASE_CLIENT_EMAIL).trim(), scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(head + '.' + body));
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + head + '.' + body + '.' + b64urlFrom(sig) });
@@ -337,6 +340,87 @@ async function handleAppleNotify(req, env) {
   if (!uid || !tx.transactionId) return json({ ok: true, ignored: 'unknown purchase' });
   try { return json({ ok: true, type: n.notificationType || '', ...(await applyApple(env, uid, await appleState(env, uid, String(tx.transactionId)))) }); }
   catch (e) { return json({ ok: false, error: e.message }, 500); } // 500 → Apple retries later
+}
+
+// ---------------- Delete my account (App Store rule 5.1.1(v)) ----------------
+// Deletes everything the shop has: users/{uid} and every folder under it, its staff logins (only ones whose
+// own record says they belong to this shop), its shared docket links and referral code, then the login itself.
+// Refuses: owner login, staff logins, a running website (Paddle) plan — those stay a manual request.
+const FS_DOCS = env => `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+async function fsRaw(env, method, url, body) {
+  const r = await fetch(url, { method, headers: { Authorization: 'Bearer ' + await googleToken(env), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 404) return null;
+  if (!r.ok) throw httpError(502, 'Couldn\'t delete everything — try again', 'db');
+  return r.json();
+}
+const fsVal = v => v == null ? null : v.stringValue ?? (v.integerValue != null ? Number(v.integerValue) : v.doubleValue ?? v.booleanValue ?? null);
+async function fsDocFull(env, path) { const d = await fsRaw(env, 'GET', fsDoc(env, path)); const out = {}; for (const [k, v] of Object.entries((d && d.fields) || {})) out[k] = fsVal(v); return d ? out : null; }
+async function fsCollections(env, docPath) { // names of the folders under a document
+  const out = []; let pageToken = '';
+  do { const j = await fsRaw(env, 'POST', fsDoc(env, docPath) + ':listCollectionIds', { pageSize: 100, pageToken: pageToken || undefined }) || {}; out.push(...(j.collectionIds || [])); pageToken = j.nextPageToken; } while (pageToken);
+  return out;
+}
+async function fsListNames(env, collPath, missingOut) { // full names of every document in a folder; "missing" ones (only folders under them) go to missingOut too
+  const out = []; let pageToken = '';
+  do { const j = await fsRaw(env, 'GET', fsDoc(env, collPath) + '?pageSize=300&mask.fieldPaths=__name__&showMissing=true' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '')) || {};
+    for (const d of j.documents || []) { out.push(d.name); if (missingOut && !d.createTime) missingOut.push(d.name); } pageToken = j.nextPageToken; } while (pageToken);
+  return out;
+}
+async function fsDeleteNames(env, names) { // 400 at a time in one request
+  for (let i = 0; i < names.length; i += 400)
+    await fsRaw(env, 'POST', `https://firestore.googleapis.com/v1/${FS_DOCS(env)}:commit`, { writes: names.slice(i, i + 400).map(n => ({ delete: n })) });
+}
+async function fsDeleteTree(env, docPath, depth = 0) { // the document and everything under it. The app only keeps users/{uid}/{folder}/{doc},
+  let count = 0;                                     // so it only looks deeper under "missing" documents (a folder with no document above it)
+  for (const c of await fsCollections(env, docPath)) {
+    const missing = [], names = await fsListNames(env, docPath + '/' + c, missing);
+    if (depth < 3) for (const n of missing) count += await fsDeleteTree(env, n.split('/documents/')[1], depth + 1);
+    await fsDeleteNames(env, names); count += names.length;
+  }
+  await fsDeleteNames(env, [`${FS_DOCS(env)}/${docPath}`]);
+  return count + 1;
+}
+async function fsQueryNames(env, collection, field, value) {
+  const j = await fsRaw(env, 'POST', `https://firestore.googleapis.com/v1/${FS_DOCS(env)}:runQuery`, { structuredQuery: { from: [{ collectionId: collection }], where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: value } } }, limit: 500 } }) || [];
+  return j.map(x => x.document && x.document.name).filter(Boolean);
+}
+async function authDelete(env, uid) {
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/accounts:delete`, { method: 'POST', headers: { Authorization: 'Bearer ' + await googleToken(env), 'content-type': 'application/json' }, body: JSON.stringify({ localId: uid }) });
+  if (!r.ok && r.status !== 404) { const t = await r.text(); if (!/USER_NOT_FOUND/.test(t)) throw httpError(502, 'Your data is deleted but the login couldn\'t be removed — try again', 'auth_delete'); }
+}
+async function handleAccountDelete(req, env, cors) {
+  if (!(env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY && env.FIREBASE_PROJECT_ID)) throw httpError(503, 'Not switched on yet', 'not_configured');
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/, '');
+  if (!token) throw httpError(401, 'Please sign in again', 'auth');
+  const claims = await verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID), uid = claims.sub;
+  if (await bump(env, `adel:${uid}:${new Date().toISOString().slice(0, 13)}`, 3600) > 10) throw httpError(429, 'Too many tries — wait a bit', 'rate');
+  const b = await readJson(req, 2000);
+  if (String(b.confirm || '') !== 'DELETE') throw httpError(400, 'Not confirmed', 'bad_request');
+  if (claims.auth_time && Date.now() / 1000 - claims.auth_time > 30 * 24 * 3600) throw httpError(401, 'Please sign out and in again, then delete', 'recent_login');
+  const owner = String(env.OWNER_EMAIL || '').trim().toLowerCase();
+  if (owner && String(claims.email || '').toLowerCase() === owner) throw httpError(403, 'The owner login can\'t be deleted from the app', 'owner');
+  const me = await fsDocFull(env, 'users/' + encodeURIComponent(uid)) || {};
+  if (me.plan === 'owner') throw httpError(403, 'The owner login can\'t be deleted from the app', 'owner');
+  if (me.isStaffAccount === true || me.parentUid) throw httpError(403, 'Staff logins are removed by the shop owner (Admin → Staff)', 'staff');
+  if (me.planSource !== 'apple' && (me.plan === 'solo' || me.plan === 'pro') && me.paddleSubscriptionId) throw httpError(409, 'This shop pays through the website — email support@paintworkzpro.com.au to close it', 'paddle');
+  if (b.dryRun === true) return json({ ok: true, allowed: true }, 200, cors); // the app checks first, then signs out, then deletes
+  const u = 'users/' + encodeURIComponent(uid), done = { staff: 0, dockets: 0, docs: 0 };
+  // 1. staff logins of this shop (each checked: its own record must name this shop)
+  for (const n of await fsListNames(env, u + '/staffAccounts')) {
+    const sid = n.split('/').pop(); if (!sid || sid === uid) continue;
+    const s = await fsDocFull(env, 'users/' + encodeURIComponent(sid));
+    if (s && s.parentUid === uid && s.isStaffAccount === true) { await fsDeleteTree(env, 'users/' + encodeURIComponent(sid)); await authDelete(env, sid); done.staff++; }
+  }
+  // 2. shared docket links and the referral code
+  const dockets = await fsQueryNames(env, 'publicDockets', 'ownerUid', uid); await fsDeleteNames(env, dockets); done.dockets = dockets.length;
+  if (me.myReferralCode && /^REF-[A-Z0-9]{3,12}$/.test(me.myReferralCode)) {
+    const rc = await fsDocFull(env, 'referralCodes/' + me.myReferralCode);
+    if (rc && rc.ownerUid === uid) await fsDeleteNames(env, [`${FS_DOCS(env)}/referralCodes/${me.myReferralCode}`]);
+  }
+  // 3. the shop's own data, then the login
+  done.docs = await fsDeleteTree(env, u);
+  await authDelete(env, uid);
+  return json({ ok: true, deleted: done }, 200, cors);
 }
 
 // ---------------- helpers ----------------
