@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.519'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.520'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -3962,7 +3962,7 @@ const firebaseConfig = {
         <!-- Jobs Chart Timeline - Full Width -->
         <!-- v1.16.518: freeze panes. The chart scrolls inside this box both ways (job names pinned left, month/date pinned top);
              the page itself never scrolls sideways. Was 100vw + 15px padding (page 30px too wide) with a JS floating header. -->
-        <div id="ganttWrapper" style="width:100%; max-width:100%; box-sizing:border-box; margin:0; padding:0; background:transparent; box-shadow:0 2px 8px rgba(0,0,0,0.08); border-radius:8px; overflow:auto; max-height:calc(100vh - 300px); max-height:calc(100dvh - 300px); min-height:220px; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; display:block; visibility:visible;">
+        <div id="ganttWrapper" style="width:100%; max-width:100%; box-sizing:border-box; margin:0; padding:0; background:transparent; box-shadow:0 2px 8px rgba(0,0,0,0.08); border-radius:8px; overflow:auto; max-height:calc(100vh - 300px); max-height:calc(100dvh - 300px); min-height:200px; -webkit-overflow-scrolling:touch; display:block; visibility:visible;">
             <!-- Jobs Chart Container -->
             <div id="ganttChart" style="width:max-content; min-width:100%; padding:0; display:flex; flex-direction:column; user-select:none;">
                 <!-- Jobs chart will render here -->
@@ -3996,7 +3996,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.519</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.520</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5076,7 +5076,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.519</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.520</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -15671,7 +15671,7 @@ const firebaseConfig = {
         // Show/hide workload summary based on active tab
         const workloadContainer = document.getElementById('workloadSummaryContainer');
         if (workloadContainer) {
-            workloadContainer.style.display = (t === 'schedule' || t === 'admin') ? 'block' : 'none';
+            workloadContainer.style.display = (t === 'schedule' || t === 'admin') ? 'block' : 'none'; if (t === 'schedule') setTimeout(function(){ try { pwFitGantt(); } catch(e) {} }, 60); // v1.16.520
         }
         
         // Render admin alerts when viewing admin tab
@@ -26104,6 +26104,7 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
         if (adminMonthYear) adminMonthYear.innerText = document.getElementById('scheduleMonthYear')?.innerText || '';
 
         // v1.16.518: the floating JS header is gone: headers and job names are position:sticky inside #ganttWrapper.
+        try { pwFitGantt(); setTimeout(pwFitGantt, 350); } catch(e) {}
         try {
             const _old = document.getElementById('ganttStickyHeader'); if (_old) _old.remove();
             if (window._ganttStickyScroll) { window.removeEventListener('scroll', window._ganttStickyScroll); window._ganttStickyScroll = null; }
@@ -26117,6 +26118,27 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
 
 
     
+    // v1.16.520: size the chart box to end just above the job-totals bar and bottom bar (measured, not guessed),
+    // so every job can be scrolled to; and give the Schedule page room to scroll the legend clear of those bars.
+    function pwFitGantt() {
+        const w = document.getElementById('ganttWrapper'), sec = document.getElementById('schedule');
+        if (!w || !sec || w.style.display === 'none' || !w.offsetParent) return;
+        const vh = window.innerHeight || document.documentElement.clientHeight;
+        let bottomLimit = vh;
+        ['workloadSummaryContainer', 'stickyFooter'].forEach(function(id) {
+            const el = document.getElementById(id); if (!el) return;
+            const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position !== 'fixed') return;
+            const r = el.getBoundingClientRect(); if (r.height > 0 && r.top > vh * 0.4) bottomLimit = Math.min(bottomLimit, r.top);
+        });
+        const topAtStart = w.getBoundingClientRect().top + (window.scrollY || 0); // where the box sits with the page at the top
+        const fit = Math.round(bottomLimit - topAtStart - 10);
+        w.style.maxHeight = Math.max(200, fit) + 'px';
+        sec.style.paddingBottom = Math.round(vh - bottomLimit + 24) + 'px';
+    }
+    window.pwFitGantt = pwFitGantt;
+    window.addEventListener('resize', function() { clearTimeout(window._pwFitT); window._pwFitT = setTimeout(pwFitGantt, 150); });
+    window.addEventListener('orientationchange', function() { setTimeout(pwFitGantt, 400); });
+
     function toggleGanttCell(jobIdx, phaseKey) {
         const history = JSON.parse(localStorage.getItem('jobHistory')) || [];
         const job = history[jobIdx];
