@@ -115,7 +115,7 @@ async function main() {
     console.log('  name, subtitle, privacy URL, categories, content rights');
     // App Review contact + notes. The demo password is left alone (Colin's).
     const rd = await api('GET', `/v1/appStoreVersions/${ver.id}/appStoreReviewDetail`).catch(() => ({ data: null }));
-    const a = { contactFirstName: 'Colin', contactLastName: 'Bedford', contactEmail: 'support@paintworkzpro.com.au', notes: T.notes, demoAccountRequired: true };
+    const a = { contactFirstName: 'Colin', contactLastName: 'Bedford', contactEmail: 'support@paintworkzpro.com.au', demoAccountRequired: true }; // notes are kept on the website (they hold the exact prices per country)
     if (process.env.REVIEW_PHONE) a.contactPhone = process.env.REVIEW_PHONE;
     if (rd.data) { const ra = rd.data.attributes; console.log('  review detail: demo login', ra.demoAccountName || '(none)', '· password set:', !!ra.demoAccountPassword, '· phone set:', !!ra.contactPhone);
       if (SUBMIT && (!ra.demoAccountName || !ra.demoAccountPassword || !ra.contactPhone)) problems.push('App Review sign-in or phone missing (Colin fills these in)');
@@ -151,9 +151,9 @@ async function main() {
     await api('POST', '/v1/appPriceSchedules', { data: { type: 'appPriceSchedules', relationships: { app: rel('apps', app.id), baseTerritory: rel('territories', TERR), manualPrices: { data: [{ type: 'appPrices', id: '${p0}' }] } } },
       included: [{ type: 'appPrices', id: '${p0}', attributes: { startDate: null }, relationships: { appPricePoint: rel('appPricePoints', free.id) } }] });
     console.log('  free');
-    try { // PaintWorkz sells in Australia, the US, UK & Ireland, NZ and Canada: available everywhere
-      const terrs = (await all('/v1/territories?limit=200')).map(t => t.id);
-      await api('POST', '/v2/appAvailabilities', { data: { type: 'appAvailabilities', attributes: { availableInNewTerritories: true }, relationships: { app: rel('apps', app.id), territoryAvailabilities: { data: terrs.map((t, n) => ({ type: 'territoryAvailabilities', id: '${t' + n + '}' })) } } },
+    try { // PaintWorkz sells in Australia, the US, UK & Ireland, NZ and Canada: available everywhere except China mainland
+      const terrs = (await all('/v1/territories?limit=200')).map(t => t.id).filter(t => t !== 'CHN'); // not China mainland: it needs a security assessment + AI declaration
+      await api('POST', '/v2/appAvailabilities', { data: { type: 'appAvailabilities', attributes: { availableInNewTerritories: false }, relationships: { app: rel('apps', app.id), territoryAvailabilities: { data: terrs.map((t, n) => ({ type: 'territoryAvailabilities', id: '${t' + n + '}' })) } } },
         included: terrs.map((t, n) => ({ type: 'territoryAvailabilities', id: '${t' + n + '}', attributes: { available: true }, relationships: { territory: rel('territories', t) } })) });
       console.log('  available in', terrs.length, 'countries');
     } catch (e) { console.log('  availability:', e.message.slice(0, 300)); problems.push('availability: set countries in Pricing and Availability by hand'); }
