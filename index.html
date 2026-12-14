@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.517'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.518'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -1254,6 +1254,9 @@ window.pwToday = pwToday;
             body:not([data-theme="light"]) #ganttChart div[style*="color: #333"] { color:#f2f2f7 !important; }
         }
         body[data-theme="dark"] #ganttWrapper { background:#1c1c1e !important; }
+        body[data-theme="dark"] #ganttLegend div[style*="background:#f0f0f0"] { background:#2a2a2a !important; }
+        body[data-theme="dark"] #ganttLegend p { color:#adadb8 !important; }
+        @media (prefers-color-scheme: dark) { body:not([data-theme="light"]) #ganttLegend div[style*="background:#f0f0f0"] { background:#2a2a2a !important; } body:not([data-theme="light"]) #ganttLegend p { color:#adadb8 !important; } }
 
         /* Paint formula list */
         @media (prefers-color-scheme: dark) {
@@ -3957,13 +3960,15 @@ const firebaseConfig = {
         </div>
 
         <!-- Jobs Chart Timeline - Full Width -->
-        <div id="ganttWrapper" style="width:100vw; margin-left:calc(-50vw + 50%); background:transparent; padding:15px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); overflow-x:auto; overflow-y:hidden; min-height:600px; display:block; visibility:visible; scroll-behavior:smooth; cursor:grab;">
+        <!-- v1.16.518: freeze panes. The chart scrolls inside this box both ways (job names pinned left, month/date pinned top);
+             the page itself never scrolls sideways. Was 100vw + 15px padding (page 30px too wide) with a JS floating header. -->
+        <div id="ganttWrapper" style="width:100%; max-width:100%; box-sizing:border-box; margin:0; padding:0; background:transparent; box-shadow:0 2px 8px rgba(0,0,0,0.08); border-radius:8px; overflow:auto; max-height:calc(100vh - 300px); max-height:calc(100dvh - 300px); min-height:220px; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; display:block; visibility:visible;">
             <!-- Jobs Chart Container -->
-            <div id="ganttChart" style="min-width:1200px; padding:0; display:flex; flex-direction:column; user-select:none;">
+            <div id="ganttChart" style="width:max-content; min-width:100%; padding:0; display:flex; flex-direction:column; user-select:none;">
                 <!-- Jobs chart will render here -->
             </div>
         </div>
-        <div style="text-align:center; font-size:11px; color:#999; margin-top:8px;">← Scroll horizontally to view different months →</div>
+        <div id="ganttLegend" style="margin-top:10px;"></div>
 
     </div>
     
@@ -3991,7 +3996,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.517</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.518</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5071,7 +5076,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.517</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.518</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -11203,6 +11208,7 @@ const firebaseConfig = {
             var my = document.getElementById('scheduleMonthYear');
             var cb = document.getElementById('jobsChartToggleBtn');
             if (gw) gw.style.display = 'none';
+            var _lgd = document.getElementById('ganttLegend'); if (_lgd) _lgd.style.display = 'none';
             if (my) my.style.display = 'none';
             if (cb) { cb.textContent = '+'; cb.style.background = '#666'; }
             var notif = document.getElementById('globalNotifications');
@@ -25824,13 +25830,13 @@ if ('serviceWorker' in navigator && _swAllowed) {
         if (curMonth) monthGroups.push({ key: curMonth, count: curCount });
         
         let ganttHTML = `<div id="ganttMonthRow" style="display:flex; gap:0; margin-bottom:0; position:sticky; top:0; background:${gc.bg}; z-index:11; min-height:22px; align-items:stretch;">`;
-        ganttHTML += `<div style="position:sticky; left:-15px; z-index:12; width:${window._pwGanttLW}px; min-width:${window._pwGanttLW}px; max-width:${window._pwGanttLW}px; font-weight:900; font-size:10px; padding:4px 6px; border-right:2px solid ${gc.borderMain}; color:${gc.textMuted}; line-height:1.2; background:${gc.headerBg}; box-sizing:border-box; display:flex; align-items:center;">MONTH</div>`;
+        ganttHTML += `<div style="position:sticky; left:0; z-index:12; width:${window._pwGanttLW}px; min-width:${window._pwGanttLW}px; max-width:${window._pwGanttLW}px; font-weight:900; font-size:10px; padding:4px 6px; border-right:2px solid ${gc.borderMain}; color:${gc.textMuted}; line-height:1.2; background:${gc.headerBg}; box-sizing:border-box; display:flex; align-items:center;">MONTH</div>`;
         ganttHTML += '<div style="display:flex; gap:0;">';
         monthGroups.forEach(({ key, count }) => {
             const [y, m] = key.split('-').map(Number);
             const mName = monthNames[m];
             const w = count * 28;
-            ganttHTML += `<div style="width:${w}px; min-width:${w}px; max-width:${w}px; font-weight:900; font-size:10px; color:#fff; background:#2196f3; border:1px solid #1976d2; box-sizing:border-box; padding:3px 4px; overflow:hidden; white-space:nowrap;">${mName} ${y}</div>`;
+            ganttHTML += `<div style="width:${w}px; min-width:${w}px; max-width:${w}px; font-weight:900; font-size:10px; color:#fff; background:#2196f3; border:1px solid #1976d2; box-sizing:border-box; padding:3px 4px; overflow:clip; white-space:nowrap;"><span style="position:sticky; left:${(window._pwGanttLW||170) + 4}px; display:inline-block;">${mName} ${y}</span></div>`; // v1.16.518: month name stays in view while scrolling
         });
         ganttHTML += '</div></div>';
         
@@ -25838,7 +25844,7 @@ if ('serviceWorker' in navigator && _swAllowed) {
         ganttHTML += `<div id="ganttDateRow" style="display:flex; gap:0; margin-bottom:0; position:sticky; top:22px; background:${gc.bg}; z-index:10; border-bottom:2px solid ${gc.borderMain}; min-height:28px; align-items:stretch;">`;
         
         // Job names column - MUST MATCH job info width (170px) - EXACT same styling
-        ganttHTML += `<div style="position:sticky; left:-15px; z-index:12; width:${window._pwGanttLW}px; min-width:${window._pwGanttLW}px; max-width:${window._pwGanttLW}px; font-weight:900; font-size:10px; padding:6px 6px; border-right:2px solid ${gc.borderMain}; color:${gc.textPrimary}; line-height:1.2; background:${gc.headerBg}; box-sizing:border-box; display:flex; align-items:center;">DATE</div>`;
+        ganttHTML += `<div style="position:sticky; left:0; z-index:12; width:${window._pwGanttLW}px; min-width:${window._pwGanttLW}px; max-width:${window._pwGanttLW}px; font-weight:900; font-size:10px; padding:6px 6px; border-right:2px solid ${gc.borderMain}; color:${gc.textPrimary}; line-height:1.2; background:${gc.headerBg}; box-sizing:border-box; display:flex; align-items:center;">DATE</div>`;
         
         // Wrap date columns in container with exact calculated width
         ganttHTML += `<div style="width:${timelineWidth}px; min-width:${timelineWidth}px; max-width:${timelineWidth}px; display:flex; gap:0; min-height:28px;">`;
@@ -25913,7 +25919,7 @@ if ('serviceWorker' in navigator && _swAllowed) {
                 const timelineWidth = allDays.length * 28;
                 ganttHTML += `<div style="margin-bottom:0; padding-bottom:0; display:flex; gap:0; background:${jobBgColor}; border:1px solid ${gc.borderMain}; border-bottom:2px solid ${gc.borderBold};">
                     <!-- Left Column: Job Info (v1.16.475: stays on screen when you scroll sideways — phones) -->
-                    <div style="position:sticky; left:-15px; z-index:6; width:${window._pwGanttLW}px; min-width:${window._pwGanttLW}px; max-width:${window._pwGanttLW}px; font-weight:900; font-size:10px; padding:6px 6px; border-right:2px solid ${gc.borderMain}; color:${gc.textPrimary}; line-height:1.2; background:${gc.headerBg}; box-sizing:border-box;">
+                    <div style="position:sticky; left:0; z-index:6; width:${window._pwGanttLW}px; min-width:${window._pwGanttLW}px; max-width:${window._pwGanttLW}px; font-weight:900; font-size:10px; padding:6px 6px; border-right:2px solid ${gc.borderMain}; color:${gc.textPrimary}; line-height:1.2; background:${gc.headerBg}; box-sizing:border-box;">
                         <div style="color:#d4af37; font-size:11px; font-weight:900;">#${job.jobNum} - ${job.jobName || 'Unnamed'}</div>
                         <div style="font-size:9px; color:${gc.textPrimary}; margin-top:2px; font-weight:900;">${job.client}</div>
                         <div style="font-size:7px; color:#2196f3; font-weight:900; margin-top:1px;">     ${pwAreaShow(job.totalSqm || 0)} ${getAreaLabel()}</div>
@@ -26042,8 +26048,8 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
         });
         ganttHTML += '</div>';
         
-        // Legend
-        ganttHTML += `<div style="margin-top:15px;">
+        // Legend (v1.16.518: drawn under the chart, not inside the sideways-scrolling area)
+        let legendHTML = `<div>
             <div style="background:#f0f0f0; padding:10px; border-radius:6px; margin-bottom:10px;">
                 <p style="margin:0 0 8px 0; font-weight:900; font-size:11px; color:#333;">     Timeline Counts WORKING DAYS ONLY</p>
                 <p style="margin:0; font-size:9px; color:#666;">${(() => { // v1.16.476: your own defaults from Admin → Gantt chart defaults (was a fixed 15-day example)
@@ -26082,109 +26088,22 @@ ${pwStageSkipped(job, 'complete') ? '' : `                        <label style="
                 <div style="width:14px; height:14px; background:#fafafa; border:1px solid #f0f0f0; border-radius:2px;"></div>
                 <span>Weekend (no work)</span>
             </div>
-        </div>`;
+        </div></div>`;
         
         ganttChart.innerHTML = ganttHTML;
+        const _lg = document.getElementById('ganttLegend'); if (_lg) _lg.innerHTML = legendHTML;
         
         // Also mirror to admin tab copy
         const adminGanttChart = document.getElementById('admin-ganttChart');
-        if (adminGanttChart) adminGanttChart.innerHTML = ganttHTML;
+        if (adminGanttChart) adminGanttChart.innerHTML = ganttHTML + legendHTML;
         const adminMonthYear = document.getElementById('admin-scheduleMonthYear');
         if (adminMonthYear) adminMonthYear.innerText = document.getElementById('scheduleMonthYear')?.innerText || '';
 
-        // === FLOATING STICKY HEADER ===
-        // position:sticky doesn't work inside overflow-x:auto containers on page scroll
-        // Solution: clone the header rows into a fixed overlay and sync horizontal scroll
+        // v1.16.518: the floating JS header is gone: headers and job names are position:sticky inside #ganttWrapper.
         try {
-            let stickyHdr = document.getElementById('ganttStickyHeader');
-            if (!stickyHdr) {
-                stickyHdr = document.createElement('div');
-                stickyHdr.id = 'ganttStickyHeader';
-                stickyHdr.style.cssText = 'display:none; position:fixed; left:0; right:0; z-index:500; pointer-events:none; box-shadow:0 2px 8px rgba(0,0,0,0.2);';
-                document.body.appendChild(stickyHdr);
-            }
-
-            // Build the sticky header with a pinned left column + scrollable dates
-            const monthRow = document.getElementById('ganttMonthRow');
-            const dateRow  = document.getElementById('ganttDateRow');
-            if (monthRow && dateRow) {
-                // Extract left cell (170px) and right (dates) from each row
-                const mLeft = monthRow.children[0];  // MONTH label
-                const mRight = monthRow.children[1]; // month groups
-                const dLeft = dateRow.children[0];   // DATE label
-                const dRight = dateRow.children[1];  // date cells
-
-                const isDark = () => document.body.dataset.theme === 'dark' ||
-                    (!document.body.dataset.theme && window.matchMedia('(prefers-color-scheme:dark)').matches);
-                const bg = isDark() ? '#2c2c2e' : '#f9f9f9';
-                const border = isDark() ? '#3a3a3c' : '#ddd';
-
-                stickyHdr.innerHTML = `
-                    <div style="display:flex; flex-direction:column; background:${bg};">
-                        <div style="display:flex; overflow:hidden; border-bottom:1px solid ${border};">
-                            <div id="stickyMonthLeft" style="width:${window._pwGanttLW||170}px; min-width:${window._pwGanttLW||170}px; flex-shrink:0;">${mLeft ? mLeft.outerHTML : ''}</div>
-                            <div id="stickyMonthRight" style="overflow:hidden; flex:1;">
-                                <div id="stickyMonthInner" style="display:flex; will-change:transform;">${mRight ? mRight.innerHTML : ''}</div>
-                            </div>
-                        </div>
-                        <div style="display:flex; overflow:hidden;">
-                            <div id="stickyDateLeft" style="width:${window._pwGanttLW||170}px; min-width:${window._pwGanttLW||170}px; flex-shrink:0;">${dLeft ? dLeft.outerHTML : ''}</div>
-                            <div id="stickyDateRight" style="overflow:hidden; flex:1;">
-                                <div id="stickyDateInner" style="display:flex; will-change:transform;">${dRight ? dRight.innerHTML : ''}</div>
-                            </div>
-                        </div>
-                    </div>`;
-            }
-
-            // Sync horizontal scroll: only move the dates portion, left column stays pinned
-            const wrapper = document.getElementById('ganttWrapper');
-            if (wrapper) {
-                wrapper.removeEventListener('scroll', wrapper._ganttScrollSync);
-
-                // Calculate exact offset by reading where the real date cells actually start
-                // vs where the sticky header's date section starts (right after 170px left col)
-                const stickyLeftCol = window._pwGanttLW || 170; // left column width (v1.16.479: 120 on phones)
-                const realDateRow = document.getElementById('ganttDateRow');
-                let dateOffset = 0;
-                if (realDateRow && realDateRow.children[1]) {
-                    // Where the real dates section starts (left edge of date cells container)
-                    const realDatesLeft = realDateRow.children[1].getBoundingClientRect().left;
-                    // Where the sticky header's dates section starts (right after 170px col)
-                    const stickyLeft = document.getElementById('ganttStickyHeader')?.getBoundingClientRect().left || 0;
-                    dateOffset = realDatesLeft - (stickyLeft + stickyLeftCol);
-                }
-
-                wrapper._ganttScrollSync = () => {
-                    const sl = wrapper.scrollLeft;
-                    const mi = document.getElementById('stickyMonthInner');
-                    const di = document.getElementById('stickyDateInner');
-                    if (mi) mi.style.transform = `translateX(${dateOffset - sl}px)`;
-                    if (di) di.style.transform = `translateX(${dateOffset - sl}px)`;
-                };
-                wrapper.addEventListener('scroll', wrapper._ganttScrollSync, { passive: true });
-                // Fire immediately to set initial position
-                wrapper._ganttScrollSync();
-            }
-
-            // Show/hide based on vertical scroll position
-            window.removeEventListener('scroll', window._ganttStickyScroll);
-            window._ganttStickyScroll = () => {
-                const w = document.getElementById('ganttWrapper');
-                const h = document.getElementById('ganttStickyHeader');
-                if (!w || !h) return;
-                const rect = w.getBoundingClientRect();
-                const navH  = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 56;
-                const navH2 = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--nav-h')) || 44;
-                const offset = navH + navH2;
-                h.style.top = offset + 'px';
-                if (rect.top < offset && rect.bottom > offset + 60) {
-                    h.style.display = 'block';
-                } else {
-                    h.style.display = 'none';
-                }
-            };
-            window.addEventListener('scroll', window._ganttStickyScroll, { passive: true });
-        } catch(e) { console.warn('Sticky header error:', e); }
+            const _old = document.getElementById('ganttStickyHeader'); if (_old) _old.remove();
+            if (window._ganttStickyScroll) { window.removeEventListener('scroll', window._ganttStickyScroll); window._ganttStickyScroll = null; }
+        } catch(e) {}
 
         } catch (error) {
             console.error('Schedule render error:', error);
@@ -32866,6 +32785,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
         if (isMinimized) {
             // Restore (maximize)
             wrapper.style.display = 'block';
+            { const _lg = document.getElementById('ganttLegend'); if (_lg) _lg.style.display = 'block'; }
             monthYear.style.display = 'block';
             btn.textContent = '   ';
             btn.style.background = '#2196f3';
@@ -32875,6 +32795,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
         } else {
             // Minimize
             wrapper.style.display = 'none';
+            { const _lg = document.getElementById('ganttLegend'); if (_lg) _lg.style.display = 'none'; }
             monthYear.style.display = 'none';
             btn.textContent = '+';
             btn.style.background = '#666';
@@ -32893,6 +32814,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
             const btn = document.getElementById('jobsChartToggleBtn');
             if (wrapper && monthYear && btn) {
                 wrapper.style.display = 'none';
+                { const _lg = document.getElementById('ganttLegend'); if (_lg) _lg.style.display = 'none'; }
                 monthYear.style.display = 'none';
                 btn.textContent = '+';
                 btn.style.background = '#666';
