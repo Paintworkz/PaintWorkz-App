@@ -67,6 +67,31 @@ const file = { mediaType: 'image/jpeg', data: 'AAAA' };
   claudeReply = { status: 200, body: { content: [{ type: 'text', text: 'sorry I cannot' }] } }; const r2 = await call(await token('OWNERUID', 'ckbedford@outlook.com'), { file }); ok('nonsense answer handled', r2.status === 502 && r2.body.code === 'ai_bad');
   const tp = await token('SHOP_PROMO', 'p@q'); for (let i = 0; i < 4; i++) await call(tp, { shopUid: 'SHOP_PROMO', file });
   claudeReply = { status: 200, body: { content: [{ type: 'text', text: '{"parts":[]}' }] } }; const r3 = await call(tp, { shopUid: 'SHOP_PROMO', file }); ok('failed scans don\'t use up the limit', r3.status === 200, r3.status + ' ' + JSON.stringify(r3.body)); }
+// v1.3.0 caps
+{ const good = { status: 200, body: { content: [{ type: 'text', text: '{"parts":[{"qty":1,"h":1,"w":1}]}' }] } }, bad = { status: 200, body: { content: [{ type: 'text', text: 'nope' }] } };
+  shops['SHOP_T'] = shops['SHOP_PRO']; shops['SHOP_M'] = shops['SHOP_PRO']; shops['SHOP_G1'] = shops['SHOP_PRO']; shops['SHOP_G2'] = shops['SHOP_PRO'];
+  // failed tries are capped (daily limit 3 + 2 extra = 5 tries), and they cost no "scan"
+  const e1 = { ...env, SCAN_TRIES_EXTRA: '2' }; claudeReply = bad; const tt = await token('SHOP_T', 't@t'); let last;
+  for (let i = 0; i < 5; i++) last = await call(tt, { shopUid: 'SHOP_T', file }, e1);
+  const sixth = await call(tt, { shopUid: 'SHOP_T', file }, e1); const calls0 = lastClaude;
+  ok('failed tries capped (no AI call after the cap)', last.status === 502 && sixth.status === 429 && sixth.body.code === 'limit_tries', sixth.status + ' ' + JSON.stringify(sixth.body));
+  // monthly cap
+  claudeReply = good; const e2 = { ...env, SCAN_DAILY_LIMIT: '50', SCAN_MONTHLY_LIMIT: '2' }; const tm = await token('SHOP_M', 'm@m');
+  const m1 = await call(tm, { shopUid: 'SHOP_M', file }, e2), m2 = await call(tm, { shopUid: 'SHOP_M', file }, e2), m3 = await call(tm, { shopUid: 'SHOP_M', file }, e2);
+  ok('monthly cap', m1.status === 200 && m2.status === 200 && m3.status === 429 && m3.body.code === 'limit_month', m3.status + ' ' + JSON.stringify(m3.body));
+  // overall daily ceiling across shops, owner included
+  let aiCalls = 0; const realFetch = globalThis.fetch; globalThis.fetch = async (u, i) => { if (String(u).includes('api.anthropic.com')) aiCalls++; return realFetch(u, i); };
+  const before = (await call(await token('OWNERUID', 'ckbedford@outlook.com'), { file }, { ...env, SCAN_GLOBAL_DAILY: '100000' })).status; // warm
+  // find today's global count, then set the ceiling just above it
+  const now = aiCalls; aiCalls = 0;
+  const probe = await call(await token('SHOP_G1', 'g@g'), { shopUid: 'SHOP_G1', file }, { ...env, SCAN_GLOBAL_DAILY: '100000' });
+  const e3 = { ...env, SCAN_GLOBAL_DAILY: '0' };
+  const g1 = await call(await token('SHOP_G2', 'g2@g'), { shopUid: 'SHOP_G2', file }, e3);
+  const go = await call(await token('OWNERUID', 'ckbedford@outlook.com'), { file }, e3);
+  ok('overall daily ceiling stops every shop', probe.status === 200 && g1.status === 429 && g1.body.code === 'limit_global');
+  ok('ceiling stops the owner login too', go.status === 429 && go.body.code === 'limit_global');
+  aiCalls = 0; await call(await token('SHOP_G2', 'g2@g'), { shopUid: 'SHOP_G2', file }, e3); ok('no AI call when over the ceiling', aiCalls === 0);
+  globalThis.fetch = realFetch; }
 // not configured
 { const r = await call(await token('OWNERUID', 'ckbedford@outlook.com'), { file }, { ...env, ANTHROPIC_API_KEY: '' }); ok('no key = not switched on', r.status === 503 && r.body.code === 'not_configured'); }
 console.log(R.join('\n')); console.log(R.filter(x => x.startsWith('FAIL')).length + ' failed of ' + R.length);

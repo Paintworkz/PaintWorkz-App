@@ -36,10 +36,13 @@
 //           SCAN_PLANS          pro            (e.g. "solo,pro" to open it to Solo)
 //           SCAN_DAILY_LIMIT    20
 //           EARLY_DAILY_LIMIT   5
+//           SCAN_MONTHLY_LIMIT  150  scans that worked, per shop per calendar month
+//           SCAN_TRIES_EXTRA    10   failed tries allowed on top of the daily limit (every try costs an AI call)
+//           SCAN_GLOBAL_DAILY   300  AI calls a day across ALL shops (the owner login included) — the cost ceiling
 //           MODEL               claude-sonnet-5-5 (optional)
 // KV binding (optional but recommended so limits hold across Cloudflare's servers): KV
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 
@@ -91,6 +94,12 @@ async function handleScan(req, env, cors) {
   }
   const day = new Date().toISOString().slice(0, 10), countKey = `scan:${shopUid}:${day}`;
   if (!isOwner && (await peek(env, countKey)) >= limit) throw httpError(429, `That's all ${limit} scans for today — it resets tomorrow`, 'limit');
+  // v1.3.0 caps so the AI is never open-ended (Colin, 14 Dec 2026):
+  const month = day.slice(0, 7), monthKey = `scanm:${shopUid}:${month}`, triesKey = `scant:${shopUid}:${day}`, globalKey = `scang:${day}`;
+  const monthly = parseInt(env.SCAN_MONTHLY_LIMIT || '150', 10), tries = limit + parseInt(env.SCAN_TRIES_EXTRA || '10', 10), globalCap = parseInt(env.SCAN_GLOBAL_DAILY || '300', 10);
+  if (!isOwner && (await peek(env, monthKey)) >= monthly) throw httpError(429, `That's all ${monthly} scans for this month — it resets on the 1st`, 'limit_month');
+  if (!isOwner && (await peek(env, triesKey)) >= tries) throw httpError(429, 'Too many scan tries today — it resets tomorrow', 'limit_tries');
+  if ((await peek(env, globalKey)) >= globalCap) throw httpError(429, 'Scanning is busy today — try again tomorrow', 'limit_global');
 
   const units = body.units === 'IMPERIAL' ? 'inches' : 'mm';
   const profiles = Array.isArray(body.profiles) ? body.profiles.filter(p => typeof p === 'string').slice(0, 80).map(p => p.slice(0, 60)) : [];
@@ -112,7 +121,10 @@ Rules:
   const messages = [{ role: 'user', content: [block, { type: 'text', text: 'Read every part from this cut list.' }] }];
 
   let temp = true, r, data;
+  if (!isOwner) await bump(env, triesKey, 86400);   // every try counts, worked or not
   for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0 && (await peek(env, globalKey)) >= globalCap) break;
+    await bump(env, globalKey, 86400);               // every AI call counts toward the daily ceiling
     const reqBody = { model: env.MODEL || 'claude-sonnet-5-5', max_tokens: 8000, system, messages };
     if (temp) reqBody.temperature = 0;
     r = await fetch(ANTHROPIC_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(reqBody) });
@@ -137,6 +149,7 @@ Rules:
     finish: str(p.finish, 30), edges: str(p.edges, 20), thk: num(p.thk), type: str(p.type, 12),
   }));
   const used = await bump(env, countKey, 86400); // only scans that worked count
+  if (!isOwner) await bump(env, monthKey, 32 * 86400);
   return json({
     ok: true, units: out.units === 'in' ? 'in' : 'mm', client: str(out.client, 80), job: str(out.job, 80), parts,
     notes: (Array.isArray(out.notes) ? out.notes : []).slice(0, 5).map(n => str(n, 160)),
