@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.515-dev'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.516-dev'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -1720,7 +1720,7 @@ window.getTooltipKey = getTooltipKey;
 </script>
 </head>
 <body>
-<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.515 · LIVE DATA 🚧</div>
+<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.516 · LIVE DATA 🚧</div>
 
 <!-- COPYRIGHT NOTICE -->
 <div id="copyrightBanner" style="display:none;">
@@ -3978,7 +3978,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.515</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.516</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5058,7 +5058,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.515</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.516</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -11648,6 +11648,27 @@ const firebaseConfig = {
         try { if (typeof renderHistory === 'function') renderHistory(); } catch(e) {}
         try { if (typeof updateDashboard === 'function') updateDashboard(); } catch(e) {}
     }
+    function pwDeleteDemoCloudCopies(demo) { // only deletes a cloud job that is itself demo data
+        const uid = (typeof pwSafeUid === 'function') ? pwSafeUid() : null;
+        if (!uid || !window.firebaseDb || !window.deleteDoc || !window.getDoc) return;
+        (demo || []).forEach(function(j) {
+            [pwJobDocId(j), j.id].filter(function(x, i, a) { return x && a.indexOf(x) === i && String(x).indexOf('/') < 0; }).forEach(function(docId) {
+                const ref = window.doc(window.firebaseDb, 'users', uid, 'jobs', docId);
+                window.getDoc(ref).then(function(snap) { if (snap.exists() && pwIsDemoJob(Object.assign({ id: docId }, snap.data()))) return window.deleteDoc(ref); }).catch(function() {});
+            });
+        });
+    }
+    // v1.16.516: while demo data is OFF, demo jobs arriving from the cloud are dropped (and their cloud copies deleted).
+    // Without this, live sync could put them back while the delete was still on its way (Colin, 14 Dec).
+    function pwDropDemoJobs(list) {
+        if (!Array.isArray(list) || !pwDemoOff()) return list;
+        const demo = list.filter(pwIsDemoJob);
+        if (!demo.length) return list;
+        for (let i = list.length - 1; i >= 0; i--) if (pwIsDemoJob(list[i])) list.splice(i, 1);
+        pwDeleteDemoCloudCopies(demo);
+        console.log('🧪 Demo data is off — dropped', demo.length, 'demo job(s) from the cloud list');
+        return list;
+    }
     function pwRemoveDemoData(silent) {
         const out = { jobs: 0, clients: 0, formulas: 0 };
         // jobs: phone list + any uploaded copies in the cloud
@@ -11655,13 +11676,7 @@ const firebaseConfig = {
         const demo = all.filter(pwIsDemoJob), keep = all.filter(function(j) { return !pwIsDemoJob(j); });
         if (demo.length) {
             safeStorage.setJSON('jobHistory', keep); out.jobs = demo.length;
-            const uid = (typeof pwSafeUid === 'function') ? pwSafeUid() : null;
-            if (uid && window.firebaseDb && window.deleteDoc && window.getDoc) demo.forEach(function(j) {
-                [pwJobDocId(j), j.id].filter(function(x, i, a) { return x && a.indexOf(x) === i && String(x).indexOf('/') < 0; }).forEach(function(docId) {
-                    const ref = window.doc(window.firebaseDb, 'users', uid, 'jobs', docId);
-                    window.getDoc(ref).then(function(snap) { if (snap.exists() && pwIsDemoJob(Object.assign({ id: docId }, snap.data()))) return window.deleteDoc(ref); }).catch(function() {});
-                });
-            });
+            pwDeleteDemoCloudCopies(demo);
             pwRefreshJobLists();
         }
         // anything a real job uses is kept (a client or colour the shop has started using)
@@ -33738,6 +33753,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
             if (_realCloudJobs.length > 0) window._userHasRealData = true;
             const repushQueue = [];
             
+            pwDropDemoJobs(safeJobs); // v1.16.516: demo data switched off
             pwKeepDemoJobs(safeJobs); // v1.16.513: demo jobs are only on this phone; don't let the cloud list drop them
             var _safeStrip=safeJobs.map(function(j){if(!j.photos||!j.photos.length)return j;var jc=Object.assign({},j);jc.photos=[];jc._hasPhotos=true;return jc;});
             window._syncingFromCloud = true;
@@ -33838,7 +33854,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
                         console.log('       No paint formulas in Firestore - keeping demo formula from seed');
                     } else {
                         // No Firestore formulas — seed demo formulas for non-owner accounts
-                        if (window.currentUser && window.currentUser.email !== OWNER_EMAIL) {
+                        if (window.currentUser && window.currentUser.email !== OWNER_EMAIL && !pwDemoOff()) { // v1.16.516
                             const _demoF = [
                                 { id:'demo-formula-001', brand:'Dulux', color:'LEXICON QUARTER', finish:'Satin', product:'Aquanamel Poly', code:'XTSW1C2', evicCode:'XTSW1C2', baseType:'690 30% XTint Poly', baseColor:'White', version:'Chip 7', baseSize:1, confirmedSizes:[1,4], whiteBase:[{code:'ITE003',grams:7.47},{code:'XB6930',grams:1359.04}], colourants:[{code:'ITE302',amount:2.66},{code:'ITE108',amount:0.81}], sizes:{1:{baseTinters:[{code:'ITE003',grams:7.47},{code:'XB6930',grams:1359.04}],colourants:[{code:'ITE302',amount:2.66},{code:'ITE108',amount:0.81}]},4:{baseTinters:[{code:'ITE003',grams:29.88},{code:'XB6930',grams:5436.16}],colourants:[{code:'ITE302',amount:10.64},{code:'ITE108',amount:3.24}]}}, notes:'Demo formula' },
                                 { id:'demo-formula-002', brand:'Dulux', color:'VIVID WHITE', finish:'Satin', product:'Aquanamel Poly', code:'XTSW1G1', evicCode:'XTSW1G1', baseType:'690 30% XTint Poly', baseColor:'WHITE', version:'DULUX WOC Series II (2018)', baseSize:1, confirmedSizes:[1,2,3,4], whiteBase:[{code:'ITE003',grams:7.47},{code:'XB6930',grams:1359.04}], colourants:[{code:'ITE302',amount:0.66},{code:'ITE309',amount:0.70},{code:'ITE303',amount:3.07}], sizes:{ 1: { baseTinters: [{ code: 'ITE003', grams: 7.47 }, { code: 'XB6930', grams: 1359.04 }], colourants: [{ code: 'ITE302', amount: 0.66 }, { code: 'ITE309', amount: 0.70 }, { code: 'ITE303', amount: 3.07 }] }, 2: { baseTinters: [{ code: 'ITE003', grams: 14.94 }, { code: 'XB6930', grams: 2718.08 }], colourants: [{ code: 'ITE302', amount: 1.32 }, { code: 'ITE309', amount: 1.40 }, { code: 'ITE303', amount: 6.13 }] }, 3: { baseTinters: [{ code: 'ITE003', grams: 22.42 }, { code: 'XB6930', grams: 4077.12 }], colourants: [{ code: 'ITE302', amount: 1.98 }, { code: 'ITE309', amount: 2.09 }, { code: 'ITE303', amount: 9.20 }] }, 4: { baseTinters: [{ code: 'ITE003', grams: 29.89 }, { code: 'XB6930', grams: 5436.16 }], colourants: [{ code: 'ITE302', amount: 2.64 }, { code: 'ITE309', amount: 2.79 }, { code: 'ITE113', amount: 1.02 }] } }, notes:'Demo formula' },
@@ -33888,6 +33904,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
                 }
                 // Always run owner merge AFTER Firebase data is in localStorage
                 window._pwClientsLoaded = true; // v1.16.460: cloud client list is in — saves may go to the cloud now
+                try { if (pwDemoOff()) pwRemoveDemoData(true); } catch(e) {} // v1.16.516: demo clients/formulas from the cloud while switched off
                 try { if (typeof initializeDefaultClients === 'function') initializeDefaultClients(); } catch(e) {}
                 // Refresh UI
                 try { if (typeof renderClientsList === 'function') renderClientsList(); } catch(e) {}
@@ -35480,6 +35497,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
                             });
                         }
 
+                        pwDropDemoJobs(jobs); // v1.16.516
                         pwKeepDemoJobs(jobs); // v1.16.513
                         var _snapStrip=jobs.map(function(j){if(!j.photos||!j.photos.length)return j;var jc=Object.assign({},j);jc.photos=[];jc._hasPhotos=true;return jc;});
                         window._syncingFromCloud = true;
