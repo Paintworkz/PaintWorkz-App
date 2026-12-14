@@ -183,6 +183,17 @@ async function main() {
     }
   });
 
+  await step('avail', async () => { // read-only: where the app can be sold, and why not (e.g. EU trader status)
+    const av = await api('GET', `/v1/apps/${app.id}/appAvailabilityV2`).catch(e => ({ error: e.message }));
+    if (!av.data) { console.log('  availability:', av.error || 'none'); return; }
+    const ta = await all(`/v2/appAvailabilities/${av.data.id}/territoryAvailabilities?include=territory&limit=200`);
+    const EU = ['AUT','BEL','BGR','HRV','CYP','CZE','DNK','EST','FIN','FRA','DEU','GRC','HUN','IRL','ITA','LVA','LTU','LUX','MLT','NLD','POL','PRT','ROU','SVK','SVN','ESP','SWE'];
+    const tid = t => t.relationships && t.relationships.territory && t.relationships.territory.data && t.relationships.territory.data.id;
+    const sum = {}; ta.forEach(t => { const k = (t.attributes.available ? 'on' : 'off') + ' | ' + (t.attributes.contentStatuses || []).join(','); (sum[k] = sum[k] || []).push(tid(t)); });
+    Object.entries(sum).forEach(([k, v]) => console.log('  ' + k + ' : ' + v.length + ' — ' + v.slice(0, 40).join(' ')));
+    console.log('  EU countries:'); ta.filter(t => EU.includes(tid(t))).forEach(t => console.log('    ' + tid(t) + ' available=' + t.attributes.available + ' status=' + (t.attributes.contentStatuses || []).join(',')));
+  });
+
   await step('build', async () => {
     const builds = (await api('GET', `/v1/builds?filter[app]=${app.id}&sort=-uploadedDate&limit=5`)).data || [];
     const b = builds.find(x => x.attributes.processingState === 'VALID' && !x.attributes.expired);
