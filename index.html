@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.506'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.507'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -3971,7 +3971,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.506</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.507</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5046,7 +5046,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.506</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.507</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -25205,6 +25205,38 @@ const firebaseConfig = {
     setInterval(updateEmergencyBtn, 1000);
 
     window.closeAllModals = closeAllModals;
+})();
+
+// v1.16.507: always get the newest version. The website host lets phones keep a page for up to 10 minutes,
+// so after an update the iPhone app (and browsers) could still show the old one. On opening / coming back to the app,
+// ask the server which version is live (never from a saved copy). If it's newer: reload straight away when that's
+// safe (app freshly opened, or on the login screen), otherwise say "Update ready" so nothing being typed is lost.
+(function pwFreshVersion(){
+    var started = Date.now(), busy = false;
+    function liveUrl() { var p = location.pathname; var file = /dev\.html$/i.test(p) ? p : p.replace(/[^\/]*$/, '') + 'index.html'; return file + '?_v=' + Date.now(); }
+    function safeNow() { var ls = document.getElementById('loginScreen'); return (Date.now() - started < 15000) || (ls && ls.style.display !== 'none' && ls.offsetParent !== null); }
+    async function check() {
+        if (busy || !window.CURRENT_VERSION || !window.fetch) return; busy = true;
+        try {
+            var r = await fetch(liveUrl(), { cache: 'no-store', credentials: 'same-origin' });
+            if (!r.ok) return;
+            var m = (await r.text()).match(/window\.CURRENT_VERSION\s*=\s*'([^']+)'/);
+            if (!m || m[1] === window.CURRENT_VERSION) return;
+            var key = 'pw_fresh_reload_' + m[1], last = 0;
+            try { last = parseInt(sessionStorage.getItem(key), 10) || 0; } catch(e) {}
+            if (Date.now() - last < 120000) return; // already tried for this version: never loop
+            if (safeNow()) {
+                try { sessionStorage.setItem(key, String(Date.now())); } catch(e) {}
+                var u = location.pathname + '?v=' + encodeURIComponent(m[1]) + location.hash; // new address = no saved copy
+                location.replace(u);
+            } else if (typeof notify === 'function') {
+                notify('🔄 Update ready (' + m[1] + ') — save your work, then close and reopen the app', 8000);
+            }
+        } catch(e) { /* offline: keep going with this copy */ }
+        finally { busy = false; }
+    }
+    window.addEventListener('load', function() { setTimeout(check, 1500); });
+    document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible') setTimeout(check, 800); }); // coming back: message only (never lose unsaved work)
 })();
 
 //        Service Worker Registration                                                                                           
