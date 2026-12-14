@@ -1,10 +1,10 @@
-// PaintWorkz Pro service worker — v1.16.464
+// PaintWorkz Pro service worker — v1.16.507
 // Lets the app open and run with no internet, using the copy saved on this device.
 //  • The app page: always tries the internet first (so updates arrive straight away),
 //    falls back to the saved copy when offline.
 //  • App libraries (Firebase, PDF, charts): saved once, reused offline.
 //  • Database / login / payments traffic is never touched — it always goes direct.
-const CACHE_NAME = 'paintworkz-v1.16.464';
+const CACHE_NAME = 'paintworkz-v1.16.507';
 const CORE = [
   './', './index.html', './manifest.json', './logo.png',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './icon-180.png', './favicon-32.png'
@@ -54,7 +54,9 @@ self.addEventListener('fetch', e => {
   if (url.origin === self.location.origin) {
     e.respondWith((async () => {
       try {
-        const res = await fetch(req);
+        // v1.16.507: pages are re-checked with the server every time (the host lets a page be kept 10 min)
+        const isPage = req.mode === 'navigate' || /\.html?$/i.test(url.pathname) || url.pathname.endsWith('/');
+        const res = isPage ? await fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : await fetch(req);
         if (res && res.ok && res.type === 'basic') {
           const copy = res.clone();
           caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
