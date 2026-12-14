@@ -52,3 +52,10 @@ The app checks first (`dryRun`), signs out so nothing on the phone can save the 
 If the server can't finish, Colin gets an email "Account delete did not finish" and finishes it by hand.
 Referral records (`referrals/…`) are kept: they are the other shop's reward history.
 Tests: `node test-delete.mjs`.
+
+## AI scan caps (worker 1.3.0)
+Every limit is checked before the AI is called, so a blocked scan costs nothing.
+- Pro shops: `SCAN_DAILY_LIMIT` (20) scans that worked per day, `SCAN_MONTHLY_LIMIT` (150) per month.
+- Failed tries: `SCAN_DAILY_LIMIT` + `SCAN_TRIES_EXTRA` (10) AI tries per shop per day, worked or not.
+- Whole app: `SCAN_GLOBAL_DAILY` (300) AI calls a day across all shops, the owner login included.
+- Hard stop on the bill: set a monthly spend limit at console.anthropic.com → Settings → Limits.
