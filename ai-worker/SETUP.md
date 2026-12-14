@@ -42,3 +42,13 @@ App Store Connect → PaintWorkz Pro → App Information → **App Store Server 
 Check: `https://paintworkz-ai.cjbed.workers.dev/v1/health` → `"apple":true`.
 Products: `au.com.paintworkzpro.app.solo.monthly` (A$59.99) and `au.com.paintworkzpro.app.pro.monthly` (A$119.99), one subscription group.
 Tests: `node test-apple.mjs` (fake Apple/Google/Firestore, no keys needed).
+
+## Delete my account (iPhone app, v1.2.0 / app v1.16.512)
+`POST /v1/account/delete` deletes the signed-in shop straight away: `users/{uid}` and every folder under it, its staff logins
+(only ones whose own record has `parentUid` = this shop), its shared docket links (`publicDockets` with `ownerUid`), its referral
+code, then the Firebase login. Uses the same service account as Apple payments (scopes: datastore + identitytoolkit).
+Refused (nothing deleted): the owner login, staff logins, a shop with a running website (Paddle) plan, a sign-in older than 30 days.
+The app checks first (`dryRun`), signs out so nothing on the phone can save the shop back, then deletes (3 tries).
+If the server can't finish, Colin gets an email "Account delete did not finish" and finishes it by hand.
+Referral records (`referrals/…`) are kept: they are the other shop's reward history.
+Tests: `node test-delete.mjs`.
