@@ -1,0 +1,40 @@
+# Builds the PaintWorkz Pro Android app (mobile/, Capacitor). Copied from TradeWorkz 16 Dec 2026.
+# - app-debug.apk: install on an Android phone to test (allow "install unknown apps").
+# - app-release.aab: for Google Play once the upload key is set up (Play App Signing).
+# Runs on GitHub's Linux machines (not the Mac ones, so no 10x minutes), when anything under
+# mobile/android changes, or by hand: Actions → Android build → Run workflow.
+name: Android build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['mobile/android/**', 'mobile/capacitor.config.json', 'mobile/package.json', '.github/workflows/android.yml']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - run: npx cap sync android
+      - name: Build debug APK and release bundle
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug bundleRelease
+      - name: Upload APK + AAB
+        uses: actions/upload-artifact@v4
+        continue-on-error: true  # storage quota full must not fail the build
+        with:
+          name: paintworkz-android
+          retention-days: 7
+          path: |
+            mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            mobile/android/app/build/outputs/bundle/release/app-release.aab
