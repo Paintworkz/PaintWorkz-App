@@ -183,6 +183,28 @@ async function main() {
     }
   });
 
+  await step('status', async () => { // read-only: everything Apple needs before Submit
+    const vers = await all(`/v1/apps/${app.id}/appStoreVersions?limit=10`);
+    vers.forEach(v => console.log('  version', v.attributes.versionString, v.attributes.appStoreState || v.attributes.appVersionState, 'release:', v.attributes.releaseType));
+    const v = vers.find(x => x.attributes.versionString === '1.0'); if (!v) return;
+    const b = await api('GET', `/v1/appStoreVersions/${v.id}/build`).catch(() => ({})); console.log('  build:', b.data ? b.data.attributes.version + ' ' + b.data.attributes.processingState : 'NONE');
+    const locs = await all(`/v1/appStoreVersions/${v.id}/appStoreVersionLocalizations`);
+    for (const l of locs) {
+      const a = l.attributes; console.log('  listing language:', a.locale, '| desc', (a.description||'').length, 'chars | keywords', (a.keywords||'').length, '| support', !!a.supportUrl, '| promo', !!a.promotionalText);
+      const sets = await all(`/v1/appStoreVersionLocalizations/${l.id}/appScreenshotSets`);
+      for (const ss of sets) { const shots = await all(`/v1/appScreenshotSets/${ss.id}/appScreenshots`); console.log('    screenshots', ss.attributes.screenshotDisplayType, shots.length, shots.map(x => (x.attributes.assetDeliveryState||{}).state).join(',')); }
+    }
+    const info = (await all(`/v1/apps/${app.id}/appInfos`))[0];
+    const il = await all(`/v1/appInfos/${info.id}/appInfoLocalizations`); il.forEach(x => console.log('  app name/subtitle:', x.attributes.locale, '|', x.attributes.name, '|', x.attributes.subtitle, '| privacy URL', !!x.attributes.privacyPolicyUrl));
+    console.log('  age rating / category state:', info.attributes.state || info.attributes.appStoreState);
+    const rd = await api('GET', `/v1/appStoreVersions/${v.id}/appStoreReviewDetail`).catch(() => ({}));
+    if (rd.data) { const r = rd.data.attributes; console.log('  review: contact', r.contactFirstName, r.contactLastName, '| phone', !!r.contactPhone, '| email', r.contactEmail, '| demo user', r.demoAccountName, '| demo password set', !!r.demoAccountPassword, '| notes', (r.notes||'').length, 'chars, prices in notes', /US\$79\.99/.test(r.notes||'')); } else console.log('  review: NONE');
+    const subs = await all(`/v1/apps/${app.id}/subscriptionGroups?include=subscriptions&limit=10`).catch(() => []);
+    for (const g of subs) { const ss = await all(`/v1/subscriptionGroups/${g.id}/subscriptions`); ss.forEach(x => console.log('  plan:', x.attributes.productId, x.attributes.state)); }
+    const rs = await all(`/v1/reviewSubmissions?filter[app]=${app.id}&limit=10`).catch(() => []);
+    for (const r of rs) { const items = await all(`/v1/reviewSubmissions/${r.id}/items?limit=50`).catch(() => []); console.log('  submission:', r.attributes.state, '| items', items.length, items.map(i => i.attributes.state).join(',')); }
+  });
+
   await step('avail', async () => { // read-only: where the app can be sold, and why not (e.g. EU trader status)
     const av = await api('GET', `/v1/apps/${app.id}/appAvailabilityV2`).catch(e => ({ error: e.message }));
     if (!av.data) { console.log('  availability:', av.error || 'none'); return; }
