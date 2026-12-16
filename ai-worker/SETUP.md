@@ -59,3 +59,26 @@ Every limit is checked before the AI is called, so a blocked scan costs nothing.
 - Failed tries: `SCAN_DAILY_LIMIT` + `SCAN_TRIES_EXTRA` (10) AI tries per shop per day, worked or not.
 - Whole app: `SCAN_GLOBAL_DAILY` (300) AI calls a day across all shops, the owner login included.
 - Hard stop on the bill: set a monthly spend limit at console.anthropic.com → Settings → Limits.
+
+## Android app payments (Google Play) — worker 1.4.0, added 17 Dec 2026, OFF until Play is set up
+Same idea as Apple: the Android app buys Solo/Pro through Google Play, this worker checks every purchase with
+Google's Play Developer API, acknowledges it (Google refunds unacknowledged purchases after 3 days) and sets the plan
+(`planSource: google`, `googleToken`, `googleStatus`, `googleExpiresAt`). Never touches the owner login, a website (Paddle)
+plan or a running Apple plan. The app must buy with `obfuscatedAccountId` = the same UUID as Apple's appAccountToken
+(`PWApple.token()`), otherwise the purchase is refused as "not for this login".
+
+Product ids in Play Console (subscriptions, same as Apple): `au.com.paintworkzpro.app.solo.monthly`, `au.com.paintworkzpro.app.pro.monthly`.
+
+To switch on (after the Play developer account exists):
+1. Play Console → **Users and permissions** → Invite new user → the `FIREBASE_CLIENT_EMAIL` service account email →
+   app permissions for PaintWorkz Pro: *View financial data* and *Manage orders and subscriptions*.
+   Google Cloud (project of that service account) → enable **Google Play Android Developer API**.
+2. paintworkz-ai → Settings → Variables and secrets: `GOOGLE_PLAY_ON` = `1`, Secret `GOOGLE_RTDN_KEY` = long random text.
+   (`GOOGLE_PACKAGE` only if the package isn't `au.com.paintworkzpro.app`.)
+3. Google Cloud → Pub/Sub → topic `play-rtdn`, grant `google-play-developer-notifications@system.gserviceaccount.com`
+   the *Pub/Sub Publisher* role; push subscription to
+   `https://paintworkz-ai.cjbed.workers.dev/v1/google/notify?key=<GOOGLE_RTDN_KEY>`.
+   Play Console → Monetization setup → Real-time developer notifications → that topic → Send test notification.
+4. Check: `/v1/health` → `"google":true`.
+Routes: `POST /v1/google/verify` `{ purchaseToken }`, `POST /v1/google/refresh`, `POST /v1/google/notify?key=…`.
+Tests: `node test-google.mjs` (fake Google Play/Firestore, no keys needed).

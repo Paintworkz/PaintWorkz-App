@@ -1,11 +1,13 @@
 # Builds the PaintWorkz Pro Android app (mobile/, Capacitor). Copied from TradeWorkz 16 Dec 2026.
 # - app-debug.apk: install on an Android phone to test (allow "install unknown apps").
-# - app-release.aab: for Google Play once the upload key is set up (Play App Signing).
+# - app-release.aab: for Google Play, signed with the upload key when the ANDROID_UPLOAD_KEY secret is set (Play App Signing).
 # Runs on GitHub's Linux machines (not the Mac ones, so no 10x minutes), when anything under
 # mobile/android changes, or by hand: Actions → Android build → Run workflow.
 name: Android build
 on:
   workflow_dispatch:
+  pull_request:
+    paths: ['mobile/android/**', 'mobile/capacitor.config.json', 'mobile/package.json', '.github/workflows/android.yml']
   push:
     branches: [main]
     paths: ['mobile/android/**', 'mobile/capacitor.config.json', 'mobile/package.json', '.github/workflows/android.yml']
@@ -24,11 +26,31 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - run: npm ci
       - run: npx cap sync android
+      - name: Upload key (secret ANDROID_UPLOAD_KEY = "password:base64-of-upload.p12"; signs the Play bundle)
+        env: { UPLOAD_KEY: '${{ secrets.ANDROID_UPLOAD_KEY }}' }
+        run: |
+          if [ -n "$UPLOAD_KEY" ]; then
+            printf '%s' "${UPLOAD_KEY#*:}" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/upload.p12"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
+            echo "::add-mask::${UPLOAD_KEY%%:*}"
+            echo "ANDROID_KEYSTORE_PASSWORD=${UPLOAD_KEY%%:*}" >> "$GITHUB_ENV"
+            echo "Signing the Play bundle with the upload key"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            # proves the signing setup works: a throwaway key, thrown away with the machine
+            keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/upload.p12" -alias upload -keyalg RSA -keysize 2048 -validity 1 -storepass throwaway1 -keypass throwaway1 -dname "CN=test" >/dev/null 2>&1
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=throwaway1" >> "$GITHUB_ENV"
+            echo "Pull request check: signing with a THROWAWAY key"
+          else
+            echo "::warning::No ANDROID_UPLOAD_KEY secret — the Play bundle is NOT signed (fine for testing, Play won't take it)"
+          fi
       - name: Build debug APK and release bundle
         working-directory: mobile/android
+        env: { ANDROID_VERSION_CODE: '${{ github.run_number }}' }
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug bundleRelease
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q 'jar verified' && echo 'Play bundle signed OK' || { echo 'Play bundle NOT signed'; exit 1; }; fi
       - name: Upload APK + AAB
         uses: actions/upload-artifact@v4
         continue-on-error: true  # storage quota full must not fail the build

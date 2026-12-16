@@ -11,6 +11,9 @@
 //   POST /v1/apple/verify  → iPhone app: { transactionIds:[…] } checks the purchase WITH APPLE, then sets the plan
 //   POST /v1/apple/refresh → iPhone app: re-checks the shop's Apple plan with Apple (renewed / ended)
 //   POST /v1/apple/notify  → App Store Server Notifications V2 (renewals, cancels, refunds; no login, re-checked with Apple)
+//   POST /v1/google/verify  → Android app: { purchaseToken, productId } checks the purchase WITH GOOGLE PLAY, then sets the plan
+//   POST /v1/google/refresh → Android app: re-checks the shop's Google Play plan (renewed / ended)
+//   POST /v1/google/notify?key=…  → Google Play Real-time developer notifications (Pub/Sub push; re-checked with Google)
 //   POST /v1/account/delete → { confirm:'DELETE', dryRun? } deletes the signed-in shop's login and ALL its data (App Store rule 5.1.1(v)).
 //                            Never the owner login, a staff login, or a shop with a running website (Paddle) plan.
 //
@@ -21,6 +24,12 @@
 //           APPLE_BUNDLE_ID        au.com.paintworkzpro.app (default)
 //   Secret  FIREBASE_PRIVATE_KEY   service account key (same values as the paddle-webhook worker)
 //   Vars    FIREBASE_CLIENT_EMAIL  service account email
+//
+// Google Play payments (Android app only). Uses the SAME service account: invite FIREBASE_CLIENT_EMAIL in
+// Play Console → Users and permissions (View financial data + Manage orders and subscriptions). Then:
+//   Vars    GOOGLE_PLAY_ON         1   (off until Play is set up — the routes answer "not switched on yet")
+//           GOOGLE_PACKAGE         au.com.paintworkzpro.app (default)
+//   Secret  GOOGLE_RTDN_KEY        long random text; the Pub/Sub push URL ends ?key=<it>
 //
 // Who can scan (checked here, not in the app):
 //   - the owner login (OWNER_EMAIL)
@@ -42,7 +51,7 @@
 //           MODEL               claude-sonnet-5-5 (optional)
 // KV binding (optional but recommended so limits hold across Cloudflare's servers): KV
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 
@@ -53,13 +62,16 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     try {
       if (req.method === 'GET' && url.pathname === '/v1/health')
-        return json({ ok: true, version: VERSION, ai: !!env.ANTHROPIC_API_KEY, kv: !!env.KV, apple: appleLive(env), project: env.FIREBASE_PROJECT_ID || 'NOT SET' }, 200, cors);
+        return json({ ok: true, version: VERSION, ai: !!env.ANTHROPIC_API_KEY, kv: !!env.KV, apple: appleLive(env), google: googleLive(env), project: env.FIREBASE_PROJECT_ID || 'NOT SET' }, 200, cors);
       if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
       if (url.pathname === '/v1/apple/notify') return await handleAppleNotify(req, env); // Apple's servers: no browser origin
+      if (url.pathname === '/v1/google/notify') return await handleGoogleNotify(req, env, url); // Google's servers: no browser origin
       if (!cors['Access-Control-Allow-Origin']) throw httpError(403, 'Origin not allowed');
       if (url.pathname === '/v1/scan-parts') return await handleScan(req, env, cors);
       if (url.pathname === '/v1/apple/verify') return await handleAppleVerify(req, env, cors);
       if (url.pathname === '/v1/apple/refresh') return await handleAppleRefresh(req, env, cors);
+      if (url.pathname === '/v1/google/verify') return await handleGoogleVerify(req, env, cors);
+      if (url.pathname === '/v1/google/refresh') return await handleGoogleRefresh(req, env, cors);
       if (url.pathname === '/v1/account/delete') return await handleAccountDelete(req, env, cors);
       throw httpError(404, 'Not found');
     } catch (e) {
@@ -268,18 +280,19 @@ async function appleState(env, uid, transactionId) {
   return { best, otid: best ? best.otid : otid, env: r.env };
 }
 // ---- Firestore with the service account ----
-let GTOK = null, GTOK_AT = 0;
-async function googleToken(env) {
-  if (GTOK && Date.now() - GTOK_AT < 45 * 60e3) return GTOK;
+const GTOK = new Map(); // scope → { tok, at }
+const FS_SCOPE = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit';
+async function googleToken(env, scope = FS_SCOPE) {
+  const c = GTOK.get(scope); if (c && Date.now() - c.at < 45 * 60e3) return c.tok;
   const key = await crypto.subtle.importKey('pkcs8', pemBytes(env.FIREBASE_PRIVATE_KEY), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
   const now = Math.floor(Date.now() / 1000);
   const head = b64urlJson({ alg: 'RS256', typ: 'JWT' });
-  const body = b64urlJson({ iss: String(env.FIREBASE_CLIENT_EMAIL).trim(), scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
+  const body = b64urlJson({ iss: String(env.FIREBASE_CLIENT_EMAIL).trim(), scope, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(head + '.' + body));
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + head + '.' + body + '.' + b64urlFrom(sig) });
   if (!r.ok) throw httpError(502, 'Couldn\'t reach the plan database — try again', 'db');
-  GTOK = (await r.json()).access_token; GTOK_AT = Date.now(); return GTOK;
+  const tok = (await r.json()).access_token; GTOK.set(scope, { tok, at: Date.now() }); return tok;
 }
 const fsDoc = (env, path) => `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
 async function fsGet(env, path) {
@@ -353,6 +366,108 @@ async function handleAppleNotify(req, env) {
   if (!uid || !tx.transactionId) return json({ ok: true, ignored: 'unknown purchase' });
   try { return json({ ok: true, type: n.notificationType || '', ...(await applyApple(env, uid, await appleState(env, uid, String(tx.transactionId)))) }); }
   catch (e) { return json({ ok: false, error: e.message }, 500); } // 500 → Apple retries later
+}
+
+// ---------------- Google Play payments (Android app) ----------------
+// The app buys with obfuscatedAccountId = appleToken(uid) (same UUID as Apple's appAccountToken), so a purchase
+// can only switch on the login that bought it. Every answer comes from Google's own Play Developer API.
+const PLAY_API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/';
+const PLAY_SCOPE = 'https://www.googleapis.com/auth/androidpublisher';
+function googleLive(env) { return String(env.GOOGLE_PLAY_ON || '') === '1' && !!(env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY && env.FIREBASE_PROJECT_ID); }
+const playPackage = env => env.GOOGLE_PACKAGE || 'au.com.paintworkzpro.app';
+function playPlanOf(env, productId) { // au.com.paintworkzpro.app.pro.monthly (same ids as Apple) → 'pro'
+  const m = String(productId || '').match(/^(.+)\.(solo|pro)\.monthly$/);
+  return m && m[1] === playPackage(env) ? m[2] : null;
+}
+const goodPlayToken = t => typeof t === 'string' && t.length >= 20 && t.length <= 1000 && /^[A-Za-z0-9._:\-]+$/.test(t);
+async function playGet(env, purchaseToken) {
+  const r = await fetch(PLAY_API + encodeURIComponent(playPackage(env)) + '/purchases/subscriptionsv2/tokens/' + encodeURIComponent(purchaseToken), { headers: { Authorization: 'Bearer ' + await googleToken(env, PLAY_SCOPE) } });
+  if (r.ok) return r.json();
+  if (r.status === 404 || r.status === 410 || r.status === 400) throw httpError(404, 'Google Play doesn\'t know that purchase', 'google_unknown');
+  const t = await r.text().catch(() => ''); const e = httpError(502, 'Google Play didn\'t answer properly — try again', 'google'); e.detail = r.status + ' ' + t.slice(0, 120); throw e;
+}
+// Google's answer → { best, acct, token }. Live = active, grace period, or cancelled but still paid up.
+async function playState(env, purchaseToken) {
+  const s = await playGet(env, purchaseToken), now = Date.now();
+  const acct = String((s.externalAccountIdentifiers || {}).obfuscatedExternalAccountId || '').toLowerCase();
+  let best = null;
+  for (const li of s.lineItems || []) {
+    const plan = playPlanOf(env, li.productId), exp = li.expiryTime ? Date.parse(li.expiryTime) : 0;
+    if (!plan) continue;
+    const st = s.subscriptionState;
+    const live = st === 'SUBSCRIPTION_STATE_ACTIVE' || st === 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD' || (st === 'SUBSCRIPTION_STATE_CANCELED' && exp > now);
+    if (!live) continue;
+    if (!best || plan === 'pro') best = { plan, status: st === 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD' ? 'grace' : st === 'SUBSCRIPTION_STATE_CANCELED' ? 'cancelled' : 'active', expiresAt: exp ? new Date(exp).toISOString() : '', productId: li.productId };
+  }
+  return { best, acct, token: purchaseToken, test: !!s.testPurchase, ack: s.acknowledgementState, productIds: (s.lineItems || []).map(l => l.productId) };
+}
+// Google refunds a purchase that isn't acknowledged within 3 days — the server does it, so the app can't forget.
+async function playAcknowledge(env, st) {
+  if (st.ack !== 'ACKNOWLEDGEMENT_STATE_PENDING' || !st.best) return;
+  const r = await fetch(PLAY_API + encodeURIComponent(playPackage(env)) + '/purchases/subscriptions/' + encodeURIComponent(st.best.productId) + '/tokens/' + encodeURIComponent(st.token) + ':acknowledge',
+    { method: 'POST', headers: { Authorization: 'Bearer ' + await googleToken(env, PLAY_SCOPE), 'content-type': 'application/json' }, body: '{}' });
+  if (!r.ok) throw httpError(502, 'Couldn\'t confirm the purchase with Google Play — try again', 'google_ack');
+}
+// Put Google's answer into the login's plan. Never touches the owner login, a running website (Paddle) plan or a running Apple plan.
+async function applyGoogle(env, uid, st) {
+  const doc = await fsGet(env, 'users/' + encodeURIComponent(uid));
+  if (doc.plan === 'owner') return { plan: doc.plan, kept: 'owner' };
+  const paidElsewhere = doc.planSource !== 'google' && (doc.plan === 'solo' || doc.plan === 'pro') && (!!doc.paddleSubscriptionId || doc.planSource === 'apple');
+  if (paidElsewhere) return { plan: doc.plan, kept: doc.planSource === 'apple' ? 'apple' : 'paddle' };
+  const now = new Date().toISOString(), u = 'users/' + encodeURIComponent(uid);
+  if (st.best) {
+    await fsSet(env, u, { plan: st.best.plan, planSource: 'google', planUpdatedAt: now, googleToken: st.token, googleStatus: st.best.status, googleExpiresAt: st.best.expiresAt, googleEnv: st.test ? 'Test' : 'Production' });
+    await fsSet(env, u + '/appData/settings', { plan: st.best.plan, planUpdatedAt: now });
+    return { plan: st.best.plan, status: st.best.status };
+  }
+  if (doc.planSource === 'google' && doc.plan !== 'free' && (!doc.googleToken || doc.googleToken === st.token)) {
+    await fsSet(env, u, { plan: 'free', planUpdatedAt: now, googleStatus: 'ended' });
+    await fsSet(env, u + '/appData/settings', { plan: 'free', planUpdatedAt: now });
+    return { plan: 'free', status: 'ended' };
+  }
+  return { plan: doc.plan || 'free' };
+}
+async function googleLogin(req, env) {
+  if (!googleLive(env)) throw httpError(503, 'Google Play payments aren\'t switched on yet', 'not_configured');
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/, '');
+  if (!token) throw httpError(401, 'Please sign in again', 'auth');
+  return verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
+}
+async function handleGoogleVerify(req, env, cors) {
+  const claims = await googleLogin(req, env), uid = claims.sub;
+  if (await bump(env, `gplv:${uid}:${new Date().toISOString().slice(0, 13)}`, 3600) > 40) throw httpError(429, 'Too many tries — wait a bit', 'rate');
+  const b = await readJson(req, 20000), pt = b.purchaseToken;
+  if (!goodPlayToken(pt)) throw httpError(400, 'No purchase to check', 'bad_request');
+  const st = await playState(env, pt), mine = await appleToken(uid);
+  if (st.acct !== mine) throw httpError(400, 'That purchase isn\'t for this PaintWorkz login', 'not_yours');
+  if (!st.productIds.some(p => playPlanOf(env, p))) throw httpError(400, 'That purchase isn\'t a PaintWorkz plan', 'not_ours');
+  if (env.KV) await env.KV.put('gpacct:' + st.acct, uid);
+  await playAcknowledge(env, st);
+  return json({ ok: true, ...(await applyGoogle(env, uid, st)) }, 200, cors);
+}
+async function handleGoogleRefresh(req, env, cors) {
+  const claims = await googleLogin(req, env), uid = claims.sub;
+  if (await bump(env, `gplr:${uid}:${new Date().toISOString().slice(0, 13)}`, 3600) > 20) throw httpError(429, 'Too many tries — wait a bit', 'rate');
+  const doc = await fsGet(env, 'users/' + encodeURIComponent(uid));
+  if (doc.planSource !== 'google' || !doc.googleToken) return json({ ok: true, plan: doc.plan || 'free', google: false }, 200, cors);
+  let st; try { st = await playState(env, doc.googleToken); } catch (e) { if (e.code !== 'google_unknown') throw e; st = { best: null, token: doc.googleToken }; }
+  if (st.acct && st.acct !== await appleToken(uid)) throw httpError(400, 'That purchase isn\'t for this PaintWorkz login', 'not_yours');
+  return json({ ok: true, ...(await applyGoogle(env, uid, st)) }, 200, cors);
+}
+// Real-time developer notifications (Pub/Sub push). Only read WHICH purchase it is about, then ask Google ourselves.
+async function handleGoogleNotify(req, env, url) {
+  if (!googleLive(env) || !env.GOOGLE_RTDN_KEY) return json({ error: 'Not set up' }, 503);
+  if ((url.searchParams.get('key') || '') !== String(env.GOOGLE_RTDN_KEY)) return json({ error: 'Forbidden' }, 403);
+  const raw = await req.text(); if (raw.length > 100000) return json({ error: 'Too large' }, 413);
+  let msg; try { msg = JSON.parse(b64urlText(String(JSON.parse(raw).message.data || '').replace(/\+/g, '-').replace(/\//g, '_'))); } catch { return json({ ok: true, ignored: 'bad message' }); }
+  if (msg.packageName && msg.packageName !== playPackage(env)) return json({ ok: true, ignored: 'other app' });
+  const pt = (msg.subscriptionNotification || {}).purchaseToken;
+  if (!goodPlayToken(pt)) return json({ ok: true, ignored: msg.testNotification ? 'test' : 'not a subscription' });
+  try {
+    const st = await playState(env, pt), uid = st.acct && env.KV ? await env.KV.get('gpacct:' + st.acct) : null;
+    if (!uid) return json({ ok: true, ignored: 'unknown purchase' });
+    return json({ ok: true, ...(await applyGoogle(env, uid, st)) });
+  } catch (e) { return json({ ok: false, error: e.message }, e.code === 'google_unknown' ? 200 : 500); } // 500 → Pub/Sub retries later
 }
 
 // ---------------- Delete my account (App Store rule 5.1.1(v)) ----------------
