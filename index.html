@@ -93,7 +93,7 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.527'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.528'; // global so all scripts can access it
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -4002,7 +4002,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.527</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.528</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -4914,7 +4914,7 @@ const firebaseConfig = {
                             <button onclick="PWApple.restore()" style="flex:1; background:#3a3a3c; color:#fff; border:none; border-radius:6px; padding:8px; font-weight:900; font-size:10px; cursor:pointer;">Restore purchases</button>
                             <button onclick="PWApple.manage()" style="flex:1; background:#3a3a3c; color:#fff; border:none; border-radius:6px; padding:8px; font-weight:900; font-size:10px; cursor:pointer;">Manage subscription</button>
                         </div>
-                        <p style="font-size:9px; color:#888; margin:10px 0 0 0; line-height:1.5;">Monthly subscription, charged to your Apple ID. It renews automatically each month unless you cancel at least 24 hours before the end of the month. Manage or cancel any time in your iPhone Settings → your name → Subscriptions. The plan applies to this PaintWorkz login and its staff. <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" target="_blank" style="color:#2196f3;">Terms of Use</a> · <a href="https://paintworkzpro.com.au/privacy.html" target="_blank" style="color:#2196f3;">Privacy Policy</a></p>
+                        <p id="pwIosTerms" style="font-size:9px; color:#888; margin:10px 0 0 0; line-height:1.5;">Monthly subscription, charged to your Apple ID. It renews automatically each month unless you cancel at least 24 hours before the end of the month. Manage or cancel any time in your iPhone Settings → your name → Subscriptions. The plan applies to this PaintWorkz login and its staff. <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" target="_blank" style="color:#2196f3;">Terms of Use</a> · <a href="https://paintworkzpro.com.au/privacy.html" target="_blank" style="color:#2196f3;">Privacy Policy</a></p>
                         <div style="margin-top:14px; padding-top:12px; border-top:1px solid #333;">
                             <button onclick="PWApple.deleteAccount()" style="background:none; color:#ff6b6b; border:1px solid #ff6b6b; border-radius:6px; padding:7px 12px; font-weight:900; font-size:10px; cursor:pointer;">Delete my account</button>
                             <p style="font-size:9px; color:#777; margin:6px 0 0 0;">Permanently deletes your PaintWorkz login and all your shop's data.</p>
@@ -5082,7 +5082,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.527</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.528</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -5562,9 +5562,16 @@ const firebaseConfig = {
     // Everything here does nothing unless PWApple.on() (the real iPhone app).
     window.PWApple = {
         BUNDLE: 'au.com.paintworkzpro.app', URL: 'https://paintworkz-ai.cjbed.workers.dev',
-        on: function() { try { return window.PWNative.on() && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'ios'; } catch(e) { return false; } },
+        // v1.16.528: also the Android app (Google Play billing, same plugin). iPhone behaviour is unchanged.
+        plat: function() { try { return window.PWNative.on() && window.Capacitor.getPlatform ? window.Capacitor.getPlatform() : 'web'; } catch(e) { return 'web'; } },
+        on: function() { var p = this.plat(); return p === 'ios' || p === 'android'; },
+        gp: function() { return this.plat() === 'android'; }, // Google Play
+        store: function() { return this.gp() ? 'Google Play' : 'App Store'; },
+        dev: function() { return this.gp() ? 'Android' : 'iPhone'; },
+        where: function() { return this.gp() ? 'Google Play \u2192 Payments & subscriptions \u2192 Subscriptions' : 'iPhone Settings \u2192 your name \u2192 Subscriptions'; },
         pl: function() { return window.PWNative.plugin('NativePurchases'); },
-        id: function(plan) { return this.BUNDLE + '.' + plan + '.monthly'; },
+        // Apple: au.com.paintworkzpro.app.solo.monthly. Google Play: subscription "solo"/"pro", base plan "monthly" (like TradeWorkz)
+        id: function(plan) { return this.gp() ? plan : this.BUNDLE + '.' + plan + '.monthly'; },
         prices: {}, _loading: null, busy: false,
         msg: function(t) { var m = document.getElementById('pwIosMsg'); if (m) { m.textContent = t || ''; m.style.display = t ? 'block' : 'none'; } },
         token: async function() { // same as the server's appleToken(uid)
@@ -5578,10 +5585,14 @@ const firebaseConfig = {
             if (this._loading) return this._loading;
             this._loading = (async function() {
                 var pl = self.pl(); if (!pl) return self.prices;
-                var late = new Promise(function(_, rej) { setTimeout(function() { rej(new Error('Apple took too long')); }, 15000); });
+                var late = new Promise(function(_, rej) { setTimeout(function() { rej(new Error(self.store() + ' took too long')); }, 15000); });
                 try {
                     var r = await Promise.race([pl.getProducts({ productIdentifiers: [self.id('solo'), self.id('pro')], productType: 'subs' }), late]);
-                    (r.products || []).forEach(function(p) { self.prices[p.identifier] = p.priceString; });
+                    (r.products || []).forEach(function(p) {
+                        // Android: the plugin puts the product in planIdentifier and the base plan in identifier
+                        if (self.gp()) { if (p.planIdentifier && (!p.identifier || p.identifier === 'monthly')) self.prices[p.planIdentifier] = p.priceString; }
+                        else self.prices[p.identifier] = p.priceString;
+                    });
                 } catch(e) { console.warn('[PWApple] prices', e); }
                 self.show(); return self.prices;
             })();
@@ -5592,7 +5603,7 @@ const firebaseConfig = {
             if (s) s.textContent = this.prices[this.id('solo')] || '–';
             if (p) p.textContent = this.prices[this.id('pro')] || '–';
             if (c) { var pl = (typeof getPlan === 'function') ? getPlan() : (window.currentPlan || 'free'); c.textContent = 'Your plan: ' + (pl === 'owner' ? 'Owner' : pl.charAt(0).toUpperCase() + pl.slice(1)); }
-            if (!Object.keys(this.prices).length && this._loading) this.msg('The App Store plans couldn\'t be loaded. Check your internet, then close and reopen this page.');
+            if (!Object.keys(this.prices).length && this._loading) this.msg('The ' + this.store() + ' plans couldn\'t be loaded. Check your internet, then close and reopen this page.');
         },
         post: async function(path, body) {
             var tok = await window.currentUser.getIdToken();
@@ -5603,10 +5614,10 @@ const firebaseConfig = {
         },
         applied: function(j) { // the server set the plan; show it straight away
             if (!j || !j.plan) return;
-            if (j.kept === 'paddle') { this.msg('This login already has a website plan, so it stays on that. Nothing extra is charged by PaintWorkz — cancel the Apple one in your iPhone Settings if you don\'t need it.'); return; }
+            if (j.kept === 'paddle' || j.kept === 'apple') { this.msg('This login already has ' + (j.kept === 'apple' ? 'an iPhone (App Store)' : 'a website') + ' plan, so it stays on that. Nothing extra is charged by PaintWorkz — cancel the ' + this.store() + ' one in ' + this.where() + ' if you don\'t need it.'); return; }
             if (j.kept === 'owner' || j.plan === window.currentPlan) { this.show(); return; }
             window.currentPlan = j.plan; try { localStorage.setItem('pw_confirmed_plan', j.plan); } catch(e) {}
-            try { notify(j.plan === 'free' ? 'Your iPhone plan has ended' : ('✅ ' + j.plan.charAt(0).toUpperCase() + j.plan.slice(1) + ' plan is on')); } catch(e) {}
+            try { notify(j.plan === 'free' ? 'Your ' + this.dev() + ' plan has ended' : ('✅ ' + j.plan.charAt(0).toUpperCase() + j.plan.slice(1) + ' plan is on')); } catch(e) {}
             setTimeout(function() { location.reload(); }, 1200);
         },
         buy: async function(plan) {
@@ -5617,18 +5628,22 @@ const firebaseConfig = {
             try {
                 await this.load();
                 var pid = this.id(plan);
-                if (!this.prices[pid]) { this.msg('That plan isn\'t available from the App Store right now. Please try again later.'); return; }
-                var pl = this.pl(), tx;
-                try { tx = await pl.purchaseProduct({ productIdentifier: pid, productType: 'subs', appAccountToken: await this.token(), quantity: 1 }); }
+                if (!this.prices[pid]) { this.msg('That plan isn\'t available from ' + (this.gp() ? 'Google Play' : 'the App Store') + ' right now. Please try again later.'); return; }
+                var pl = this.pl(), tx, G = this.gp();
+                try {
+                    if (G) tx = await pl.purchaseProduct({ productIdentifier: pid, planIdentifier: 'monthly', productType: 'subs', appAccountToken: await this.token(), quantity: 1, isConsumable: false });
+                    else tx = await pl.purchaseProduct({ productIdentifier: pid, productType: 'subs', appAccountToken: await this.token(), quantity: 1 });
+                }
                 catch(e) { if (/cancel/i.test(String((e && (e.code || e.message)) || e))) return; throw e; }
-                if (!tx || !tx.transactionId) { this.msg('The App Store didn\'t finish the purchase. If you were charged, tap Restore purchases.'); return; }
-                this.msg('Checking your purchase with Apple…');
-                this.applied(await this.post('/v1/apple/verify', { transactionIds: [String(tx.transactionId)] }));
+                if (G ? !(tx && tx.purchaseToken) : !(tx && tx.transactionId)) { this.msg((G ? 'Google Play' : 'The App Store') + ' didn\'t finish the purchase. If you were charged, tap Restore purchases.'); return; }
+                this.msg('Checking your purchase with ' + (G ? 'Google' : 'Apple') + '…');
+                this.applied(G ? await this.post('/v1/google/verify', { purchaseToken: String(tx.purchaseToken) })
+                               : await this.post('/v1/apple/verify', { transactionIds: [String(tx.transactionId)] }));
                 this.msg('');
             } catch(e) {
                 console.error('[PWApple] buy', e);
                 this.msg('Something went wrong: ' + (e && e.message || e) + '. If you were charged, tap Restore purchases.');
-                try { window.pwSendAlertEmail && window.pwSendAlertEmail('⚠️ iPhone purchase problem', 'Login: ' + (window.currentUser && window.currentUser.email) + '\nPlan: ' + plan + '\nError: ' + (e && e.message || e)); } catch(x) {}
+                try { window.pwSendAlertEmail && window.pwSendAlertEmail('⚠️ ' + this.dev() + ' purchase problem', 'Login: ' + (window.currentUser && window.currentUser.email) + '\nPlan: ' + plan + '\nError: ' + (e && e.message || e)); } catch(x) {}
             } finally { this.busy = false; }
         },
         restore: async function() {
@@ -5638,25 +5653,32 @@ const firebaseConfig = {
                 var pl = this.pl(); try { await pl.restorePurchases(); } catch(e) {}
                 var tok = await this.token(), r = await pl.getPurchases({ productType: 'subs' }).catch(function() { return { purchases: [] }; });
                 var mine = (r.purchases || []).filter(function(x) { return !x.appAccountToken || String(x.appAccountToken).toLowerCase() === tok; });
-                if (!mine.length) { this.msg('No PaintWorkz plan was found for this Apple ID and this login.'); return; }
-                var rj = await this.post('/v1/apple/verify', { transactionIds: mine.map(function(x) { return String(x.transactionId); }) });
-                if (rj.kept !== 'paddle') this.msg('Purchases restored.');
+                if (this.gp()) mine = mine.filter(function(x) { return !!x.purchaseToken; });
+                if (!mine.length) { this.msg('No PaintWorkz plan was found for this ' + (this.gp() ? 'Google account' : 'Apple ID') + ' and this login.'); return; }
+                var rj;
+                if (this.gp()) { // one purchase per call; keep the best answer (Pro beats Solo)
+                    for (var i = 0; i < mine.length; i++) {
+                        try { var one = await this.post('/v1/google/verify', { purchaseToken: String(mine[i].purchaseToken) }); if (!rj || one.plan === 'pro' || (one.plan === 'solo' && rj.plan !== 'pro')) rj = one; }
+                        catch(e) { if (i === mine.length - 1 && !rj) throw e; }
+                    }
+                } else rj = await this.post('/v1/apple/verify', { transactionIds: mine.map(function(x) { return String(x.transactionId); }) });
+                if (rj.kept !== 'paddle' && rj.kept !== 'apple') this.msg('Purchases restored.');
                 this.applied(rj);
             } catch(e) { this.msg('Couldn\'t restore: ' + (e && e.message || e)); }
             finally { this.busy = false; }
         },
         manage: function() {
-            var pl = this.pl();
-            if (pl && pl.manageSubscriptions) { pl.manageSubscriptions().catch(function() { location.href = 'https://apps.apple.com/account/subscriptions'; }); return; }
-            location.href = 'https://apps.apple.com/account/subscriptions';
+            var pl = this.pl(), url = this.gp() ? 'https://play.google.com/store/account/subscriptions?package=' + this.BUNDLE : 'https://apps.apple.com/account/subscriptions';
+            if (pl && pl.manageSubscriptions) { pl.manageSubscriptions().catch(function() { location.href = url; }); return; }
+            location.href = url;
         },
         refresh: async function() { // renewed / ended since last time? (backup for Apple's own notices) — at most every 12 hours
             if (!this.on() || !window.currentUser || window.isStaffAccount) return;
-            var k = 'pw_apple_refresh_' + window.currentUser.uid, last = 0;
+            var k = (this.gp() ? 'pw_google_refresh_' : 'pw_apple_refresh_') + window.currentUser.uid, last = 0;
             try { last = parseInt(localStorage.getItem(k), 10) || 0; } catch(e) {}
             if (Date.now() - last < 12 * 3600e3) return;
             try { localStorage.setItem(k, String(Date.now())); } catch(e) {}
-            try { var j = await this.post('/v1/apple/refresh', {}); if (j.apple !== false) this.applied(j); } catch(e) { console.warn('[PWApple] refresh', e); }
+            try { var j = await this.post(this.gp() ? '/v1/google/refresh' : '/v1/apple/refresh', {}); if (j.apple !== false && j.google !== false) this.applied(j); } catch(e) { console.warn('[PWApple] refresh', e); }
         },
         openPlans: function(why) {
             try { tab('admin'); setTimeout(function() { try { switchAdminTab('general'); } catch(e) {} setTimeout(function() { var b = document.getElementById('subscriptionBody'); if (b) b.style.display = 'block'; var el = document.getElementById('pwIosPlans'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250); }, 150); } catch(e) {}
@@ -5667,7 +5689,7 @@ const firebaseConfig = {
             if (window.staffMode || window.isStaffAccount) { alert('Staff logins are removed by the shop owner (Admin → Staff).'); return; }
             if (typeof isOwner === 'function' && isOwner()) { alert('The owner login can\'t be deleted from the app.'); return; }
             var apple = (window.currentPlan === 'solo' || window.currentPlan === 'pro');
-            var typed = prompt('This permanently deletes your PaintWorkz login and ALL your shop\'s jobs, clients and settings. It can\'t be undone.' + (apple ? '\n\nIf you pay through Apple, deleting doesn\'t stop Apple charging: cancel in iPhone Settings → your name → Subscriptions.' : '') + '\n\nType DELETE to confirm:');
+            var typed = prompt('This permanently deletes your PaintWorkz login and ALL your shop\'s jobs, clients and settings. It can\'t be undone.' + (apple ? '\n\nIf you pay through ' + (this.gp() ? 'Google Play' : 'Apple') + ', deleting doesn\'t stop ' + (this.gp() ? 'Google' : 'Apple') + ' charging: cancel in ' + this.where() + '.' : '') + '\n\nType DELETE to confirm:');
             if (String(typed || '').trim().toUpperCase() !== 'DELETE') { notify('Not deleted'); return; }
             // v1.16.512: deleted on the server straight away (login, jobs, clients, settings, staff logins).
             // Order matters: check first (still signed in), then sign out so nothing on this phone can save
@@ -5712,6 +5734,10 @@ const firebaseConfig = {
             if (!this.on()) return;
             var self = this, n = 0;
             try { document.body && document.body.classList.add('app-store-build'); } catch(e) {}
+            if (this.gp()) { try { // Android wording under the plans (Google Play, not Apple)
+                var t = document.getElementById('pwIosTerms');
+                if (t) t.innerHTML = 'Monthly subscription, charged to your Google Play account. It renews automatically each month until you cancel. Manage or cancel any time in Google Play \u2192 Payments &amp; subscriptions \u2192 Subscriptions. The plan applies to this PaintWorkz login and its staff. <a href="https://paintworkzpro.com.au/terms.html" target="_blank" style="color:#2196f3;">Terms of Use</a> \u00b7 <a href="https://paintworkzpro.com.au/privacy.html" target="_blank" style="color:#2196f3;">Privacy Policy</a>';
+            } catch(e) {} }
             (function wait() {
                 if (window.currentUser) { self.load(); setTimeout(function() { self.refresh(); }, 4000); return; }
                 if (n++ < 150) setTimeout(wait, 2000);

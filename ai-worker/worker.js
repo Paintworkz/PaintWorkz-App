@@ -51,7 +51,7 @@
 //           MODEL               claude-sonnet-5-5 (optional)
 // KV binding (optional but recommended so limits hold across Cloudflare's servers): KV
 
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 
@@ -375,8 +375,10 @@ const PLAY_API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/ap
 const PLAY_SCOPE = 'https://www.googleapis.com/auth/androidpublisher';
 function googleLive(env) { return String(env.GOOGLE_PLAY_ON || '') === '1' && !!(env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY && env.FIREBASE_PROJECT_ID); }
 const playPackage = env => env.GOOGLE_PACKAGE || 'au.com.paintworkzpro.app';
-function playPlanOf(env, productId) { // au.com.paintworkzpro.app.pro.monthly (same ids as Apple) → 'pro'
-  const m = String(productId || '').match(/^(.+)\.(solo|pro)\.monthly$/);
+function playPlanOf(env, productId) { // Play subscriptions "solo"/"pro" (base plan "monthly", like TradeWorkz); the long Apple-style id also works
+  const id = String(productId || '');
+  if (id === 'solo' || id === 'pro') return id;
+  const m = id.match(/^(.+)\.(solo|pro)\.monthly$/);
   return m && m[1] === playPackage(env) ? m[2] : null;
 }
 const goodPlayToken = t => typeof t === 'string' && t.length >= 20 && t.length <= 1000 && /^[A-Za-z0-9._:\-]+$/.test(t);

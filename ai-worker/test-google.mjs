@@ -68,6 +68,11 @@ const tA = await buy('A', 'SHOP_A', 'pro');
 { const r = await post('/v1/google/verify', { purchaseToken: tA }, 'SHOP_A', env, 'https://evil.example'); ok('other website refused', r.status === 403); }
 // Google down
 { playDown = true; const r = await post('/v1/google/verify', { purchaseToken: tA }, 'SHOP_A'); playDown = false; ok('Google down → 502, plan kept', r.status === 502 && DB['users/SHOP_A'].plan === 'pro'); }
+// short Play product ids ("pro", base plan monthly) like TradeWorkz
+DB['users/SHORT'] = { plan: 'free' };
+{ const t = await buy('SH', 'SHORT', 'pro'); PLAY[t].lineItems[0].productId = 'pro'; const r = await post('/v1/google/verify', { purchaseToken: t }, 'SHORT');
+  ok('short product id "pro" works', r.body.plan === 'pro' && DB['users/SHORT'].plan === 'pro' && ACKS.includes(t), JSON.stringify(r.body)); }
+{ const t = await buy('SX', 'SHORT2', 'pro'); PLAY[t].lineItems[0].productId = 'crew'; const r = await post('/v1/google/verify', { purchaseToken: t }, 'SHORT2'); ok('other short id refused', r.status === 400 && r.body.code === 'not_ours'); }
 // Solo + upgrade
 DB['users/SHOP_S'] = { plan: 'free' };
 { const t = await buy('S', 'SHOP_S', 'solo'); const r = await post('/v1/google/verify', { purchaseToken: t }, 'SHOP_S'); ok('buy Solo', r.body.plan === 'solo' && DB['users/SHOP_S'].plan === 'solo'); }
