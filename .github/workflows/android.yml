@@ -26,9 +26,16 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - run: npm ci
       - run: npx cap sync android
-      - name: Upload key (secret ANDROID_UPLOAD_KEY = "password:base64-of-upload.p12"; signs the Play bundle)
-        env: { UPLOAD_KEY: '${{ secrets.ANDROID_UPLOAD_KEY }}' }
+      - name: Upload key (signs the Play bundle)
+        # Either secret style works:
+        #  - ANDROID_UPLOAD_KEY = "password:base64-of-upload.p12" (one secret, the file Claude sent 17 Dec), or
+        #  - ANDROID_KEYSTORE_B64 + ANDROID_KEYSTORE_PASSWORD (same as TradeWorkz)
+        env:
+          UPLOAD_KEY: '${{ secrets.ANDROID_UPLOAD_KEY }}'
+          KS_B64: '${{ secrets.ANDROID_KEYSTORE_B64 }}'
+          KS_PW: '${{ secrets.ANDROID_KEYSTORE_PASSWORD }}'
         run: |
+          if [ -z "$UPLOAD_KEY" ] && [ -n "$KS_B64" ] && [ -n "$KS_PW" ]; then UPLOAD_KEY="$KS_PW:$KS_B64"; fi
           if [ -n "$UPLOAD_KEY" ]; then
             printf '%s' "${UPLOAD_KEY#*:}" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/upload.p12"
             echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
@@ -46,7 +53,7 @@ jobs:
           fi
       - name: Build debug APK and release bundle
         working-directory: mobile/android
-        env: { ANDROID_VERSION_CODE: '${{ github.run_number }}' }
+        env: { ANDROID_VERSION_CODE: '${{ github.run_number }}', ANDROID_VERSION_NAME: '1.0.${{ github.run_number }}' }
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug bundleRelease
