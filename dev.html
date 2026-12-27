@@ -93,7 +93,13 @@ window.pwToday = pwToday;
 </script>
 <script>
 (function() {
-    window.CURRENT_VERSION = 'v1.16.528-dev'; // global so all scripts can access it
+    window.CURRENT_VERSION = 'v1.16.529-dev'; // global so all scripts can access it
+    // v1.16.529: older Android phones (Chrome/WebView before 99) have no ctx.roundRect — add it so the login painter and other drawings don't crash
+    (function(){ try { var P = window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype; if (!P || P.roundRect) return;
+        P.roundRect = function(x, y, w, h, r) { var rr = Array.isArray(r) ? (r[0] || 0) : (+r || 0); if (rr && typeof rr === 'object') rr = rr.x || 0;
+            if (w < 0) { x += w; w = -w; } if (h < 0) { y += h; h = -h; } rr = Math.max(0, Math.min(rr, w / 2, h / 2));
+            this.moveTo(x + rr, y); this.arcTo(x + w, y, x + w, y + h, rr); this.arcTo(x + w, y + h, x, y + h, rr); this.arcTo(x, y + h, x, y, rr); this.arcTo(x, y, x + w, y, rr); this.closePath(); return this; };
+    } catch(e) {} })();
     const CURRENT_VERSION = window.CURRENT_VERSION;
     window.PW_BUILD_DATE = '2026-11-09'; // v1.16.476: the date this build was made — update with each build
     const VERSION_KEY = 'paintworkz_version';
@@ -1586,7 +1592,8 @@ const safeStorage = {
         if (/ResizeObserver loop/i.test(msg)) return true;                              // harmless browser warning
         if (/extension:\/\/|chrome-extension/i.test(msg)) return true;                   // browser extensions, not the app
         if (/_AutofillCallbackHandler|_pcmBridgeCallbackHandler|instantSearchSDKJSBridge/i.test(msg)) return true; // v1.16.471: scripts Facebook/Instagram's in-app browser injects, not the app
-        if (/permission-denied.*errorReports/i.test(msg)) return true;                  // don't report the reporter
+        if (/permission-denied.*errorReports/i.test(msg)) return true;
+        if (/importScripts.*pdf\.worker|pdf\.worker.*failed to load/i.test(msg)) return true;      // v1.16.529: PDF reader download dropped (no connection) — the PDF code already catches it and falls back / tells the user                  // don't report the reporter
         if (/auth\/(invalid-email|missing-email|missing-password|invalid-credential|wrong-password|user-not-found|too-many-requests|weak-password|email-already-in-use)/i.test(msg)) return true; // v1.16.527: sign-in typos (and Google Play's test robot) aren't app errors
         return false;
     }
@@ -1742,7 +1749,7 @@ window.getTooltipKey = getTooltipKey;
 </script>
 </head>
 <body>
-<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.528 · LIVE DATA 🚧</div>
+<div id="devBanner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#ff9500;color:#111;font:800 10px/1.2 -apple-system,sans-serif;text-align:center;padding:3px 6px calc(3px + env(safe-area-inset-bottom));pointer-events:none;opacity:.92;">🚧 DEV v1.16.529 · LIVE DATA 🚧</div>
 
 <!-- COPYRIGHT NOTICE -->
 <div id="copyrightBanner" style="display:none;">
@@ -4003,7 +4010,7 @@ const firebaseConfig = {
                             <p style="margin:0; font-size:11px; color:#666;">Current installed version</p>
                         </div>
                         <div style="text-align:right;">
-                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.528</div>
+                            <div id="adminVersionDisplay" style="font-size:18px; font-weight:900; color:#2196f3; margin-bottom:3px;">v1.16.529</div>
                             <div id="adminVersionDate" style="font-size:10px; color:#666;"></div>
                         </div>
                     </div>
@@ -5083,7 +5090,7 @@ const firebaseConfig = {
                         <strong style="color:#333; font-weight:900;">PaintWorkz Pro</strong><br>
                         <span style="color:#999;"><strong>Created &amp; Owned by Colin Bedford</strong></span><br>
                         <span style="color:#999;">14 February 2026</span><br><br>
-                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.528</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
+                        <span style="color:#d4af37; font-weight:900;" id="versionDisplay">v1.16.529</span><span style="color:#d4af37; font-weight:900;" id="versionDate"></span>
                         <button onclick="startTour()" style="margin-left:12px; background:none; border:1px solid #d4af37; color:#d4af37; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">🗺️ Tour</button>
                         <button onclick="const uid=window.currentUser?window.currentUser.uid:'anon';localStorage.removeItem('pw_tour_done_'+uid);if(typeof tab==='function')tab('measure');setTimeout(function(){if(typeof startTour==='function')startTour();},300);" style="margin-left:6px; background:none; border:1px solid #999; color:#999; padding:3px 10px; border-radius:6px; font-size:9px; font-weight:900; cursor:pointer; vertical-align:middle;">↺ Reset Tour</button>
                     </p>
@@ -5563,7 +5570,7 @@ const firebaseConfig = {
     // Everything here does nothing unless PWApple.on() (the real iPhone app).
     window.PWApple = {
         BUNDLE: 'au.com.paintworkzpro.app', URL: 'https://paintworkz-ai.cjbed.workers.dev',
-        // v1.16.528: also the Android app (Google Play billing, same plugin). iPhone behaviour is unchanged.
+        // v1.16.529: also the Android app (Google Play billing, same plugin). iPhone behaviour is unchanged.
         plat: function() { try { return window.PWNative.on() && window.Capacitor.getPlatform ? window.Capacitor.getPlatform() : 'web'; } catch(e) { return 'web'; } },
         on: function() { var p = this.plat(); return p === 'ios' || p === 'android'; },
         gp: function() { return this.plat() === 'android'; }, // Google Play
@@ -23022,8 +23029,10 @@ const firebaseConfig = {
             b.style.background = '#e3f2fd';
             b.style.color = '#1565c0';
         });
-        event.target.style.background = '#1565c0';
-        event.target.style.color = '#fff';
+        // v1.16.529: the guided tour calls this with no click — find the button by its days instead of event.target
+        var _b = document.querySelector('.report-quick-btn[onclick="reportQuick(' + days + ')"]');
+        if (!_b) { try { var _e = window.event; _b = _e && _e.target && _e.target.closest ? _e.target.closest('.report-quick-btn') : null; } catch(e) {} }
+        if (_b) { _b.style.background = '#1565c0'; _b.style.color = '#fff'; }
     }
     function reportQuickAll() {
         document.getElementById('reportDateFrom').value = '2020-01-01';
@@ -33591,6 +33600,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
             window._loadingDataFromFirebase = false;
             return;
         }
+        const _me = window.currentUser; // v1.16.529: the login this load is for — signing out mid-load used to crash on currentUser.uid
         window.loadAllDataFromFirebase = loadAllDataFromFirebase;
     window.loadStockFromFirebase = loadStockFromFirebase; // expose for manual sync // keep self-reference fresh
         
@@ -33600,14 +33610,14 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
             // v1.16.447: every account goes through the same staff check (no paint_workz bypass)
             {
             try {
-                const userDocRef = window.doc(window.firebaseDb, 'users', window.currentUser.uid);
+                const userDocRef = window.doc(window.firebaseDb, 'users', _me.uid);
                 const userDocSnap = await window.getDoc(userDocRef);
                 if (userDocSnap.exists()) {
                     const userData = userDocSnap.data();
                     if (userData.isStaffAccount === true && userData.parentUid) {
                         if (await window.pwCheckStaffStillActive(userData.parentUid) === false) { window._loadingDataFromFirebase = false; return; }
                         console.log('%c👷 STAFF ACCOUNT DETECTED', 'background:#00695c;color:#fff;font-weight:900;padding:4px;', {
-                            staff: window.currentUser.email,
+                            staff: _me.email,
                             owner: userData.parentUid
                         });
                         window.staffModeOwnerUid = userData.parentUid;
@@ -33633,8 +33643,8 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
                     // 3. Owner account (doesn't require user doc)
                     
                     const isOwnerAccount = (typeof isOwner === 'function' && isOwner());
-                    const accountAge = window.currentUser.metadata.creationTime ? 
-                        Date.now() - new Date(window.currentUser.metadata.creationTime).getTime() : 999999;
+                    const accountAge = _me.metadata.creationTime ? 
+                        Date.now() - new Date(_me.metadata.creationTime).getTime() : 999999;
                     const isNewAccount = accountAge < 60000; // Less than 1 minute old
                     
                     if (isOwnerAccount) {
@@ -33648,9 +33658,9 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
                         // New account, give it time to initialize
                         // Create user document now if it doesn't exist
                         try {
-                            const newUserDoc = window.doc(window.firebaseDb, 'users', window.currentUser.uid);
+                            const newUserDoc = window.doc(window.firebaseDb, 'users', _me.uid);
                             await window.setDoc(newUserDoc, {
-                                email: window.currentUser.email,
+                                email: _me.email,
                                 createdAt: Date.now(),
                                 plan: 'free',
                                 trialEndsAt: Date.now() + (7 * 24 * 60 * 60 * 1000),
@@ -33660,14 +33670,14 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
                         } catch (createError) {
                             console.error('Failed to create user document:', createError);
                         }
-                    } else if (window.currentUser && window.currentUser.email === 'ckbedford@outlook.com') {
+                    } else if (_me.email === 'ckbedford@outlook.com') {
                         // Hard-code owner email check as safety net in case isOwner() misfired
                         console.log('✅ Owner email match - skipping deleted account check');
                     } else if (await (async () => {
                         // v1.16.447: an account that owns its own data is a real shop, not a deleted staff login.
                         // (Staff never store data under their own UID.) Never sign a real shop out.
                         for (const _k of ['paintFormulas', 'companySettings', 'clientDatabase']) {
-                            try { const _d = await window.getDoc(window.doc(window.firebaseDb, 'users', window.currentUser.uid, 'appData', _k)); if (_d.exists()) return true; } catch(e) { return true; }
+                            try { const _d = await window.getDoc(window.doc(window.firebaseDb, 'users', _me.uid, 'appData', _k)); if (_d.exists()) return true; } catch(e) { return true; }
                         }
                         return false;
                     })()) {
@@ -33698,13 +33708,14 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
         // SAFETY: only trust resolvedDataUid/staffModeOwnerUid if this is genuinely a
         // staff account for the CURRENT user. Otherwise default to the current user's own
         // UID — prevents loading a previous account's data after switching accounts in-tab.
+        if (window.currentUser !== _me) { window._loadingDataFromFirebase = false; return; } // v1.16.529: signed out / switched login while loading — stop, don't load a stale account
         let dataUid;
         if (ownerUid) {
             dataUid = ownerUid; // explicit staff parent UID passed by the staff-detection branch
         } else if (window.isStaffAccount && window.staffModeOwnerUid) {
             dataUid = window.staffModeOwnerUid; // verified staff account → owner's data
         } else {
-            dataUid = window.currentUser.uid; // normal account → its own data ONLY
+            dataUid = _me.uid; // normal account → its own data ONLY
         }
         window.resolvedDataUid = dataUid; // Store so colour/formula saves use correct UID
         window._lastSyncedJobHashes = {}; // Reset — fresh session gets a clean sync baseline
@@ -33713,10 +33724,10 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
         // DIAGNOSTIC: Log exactly what UID we're using
         console.log('%c🔍 DATA UID CHECK', 'background:#ff9800;color:#000;font-weight:900;padding:4px;', {
             'Data UID (writing to)': dataUid,
-            'Auth UID (logged in as)': window.currentUser.uid,
-            'Auth matches data?': window.currentUser.uid === dataUid,
-            'User Email': window.currentUser.email,
-            'Is Owner Email?': window.currentUser.email === OWNER_EMAIL
+            'Auth UID (logged in as)': _me.uid,
+            'Auth matches data?': _me.uid === dataUid,
+            'User Email': _me.email,
+            'Is Owner Email?': _me.email === OWNER_EMAIL
         });
         
         try {
@@ -33791,7 +33802,7 @@ Answer concisely and practically. Focus on painting, cabinet finishing, job pric
                 if (!j.userId) return true; // no userId tag - allow
                 if (j.userId === dataUid) return true; // saved by owner - allow
                 // Staff-saved jobs: userId = staff uid, stored in owner's collection - allow
-                if (window.isStaffAccount && j.userId === window.currentUser.uid) return true;
+                if (window.isStaffAccount && j.userId === _me.uid) return true;
                 return false;
             });
             if (safeJobs.length < jobs.length) {
